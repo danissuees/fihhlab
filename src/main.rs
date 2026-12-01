@@ -1,3 +1,4 @@
+mod audio_io;
 mod drums;
 mod dsp;
 mod engine;
@@ -5,7 +6,8 @@ mod synth;
 mod types;
 mod ui;
 
-use crate::drums::{DrumPreset, LoFiAcousticDrums, DRUM_BANKS, DRUM_STEPS, DRUM_VOICES};
+use crate::audio_io::platform::{init_audio_client, start_audio_engine};
+use crate::drums::{DrumPreset, LoFiAcousticDrums};
 use crate::dsp::{MasterTapeDsp, TrackChannelDsp};
 use crate::engine::FihhlabEngine;
 use crate::synth::OmnichordSynth;
@@ -15,7 +17,6 @@ use crate::types::{
 };
 use crate::ui::{FihhlabApp, LauncherTab, ScreenTab};
 use eframe::egui;
-use jack::{AudioIn, AudioOut, Client, ClientOptions};
 use rtrb::RingBuffer;
 
 /// Genera un ícono RGBA de 32x32 con forma de pez estilizado para la barra de tareas y ventana
@@ -107,13 +108,9 @@ fn build_fish_icon() -> egui::IconData {
 }
 
 fn main() -> eframe::Result<()> {
-    let (client, _status) =
-        Client::new("fihhlab", ClientOptions::NO_START_SERVER).expect("PipeWire/JACK no activo");
-
-    let sr = client.sample_rate() as usize;
-    let in_port = client.register_port("in_mono", AudioIn::default()).unwrap();
-    let out_l = client.register_port("out_l", AudioOut::default()).unwrap();
-    let out_r = client.register_port("out_r", AudioOut::default()).unwrap();
+    let (client, sr, ports) = init_audio_client().expect("No se pudo inicializar audio");
+    #[cfg(target_os = "windows")]
+    let _ = ports;
 
     let (cmd_tx, cmd_rx) = RingBuffer::<TransportCmd>::new(64);
     let (ui_tx, ui_rx) = RingBuffer::<UiTelemetry>::new(64);
@@ -136,9 +133,12 @@ fn main() -> eframe::Result<()> {
     drums_engine.active_slot = 0;
 
     let engine = FihhlabEngine {
-        in_port,
-        out_l,
-        out_r,
+        #[cfg(target_os = "linux")]
+        in_port: ports.in_port,
+        #[cfg(target_os = "linux")]
+        out_l: ports.out_l,
+        #[cfg(target_os = "linux")]
+        out_r: ports.out_r,
         cmd_rx,
         ui_tx,
         track_count: 4,
@@ -186,39 +186,15 @@ fn main() -> eframe::Result<()> {
         pending_banner: None,
     };
 
-    let active_client = client.activate_async((), engine).unwrap();
-
-    let available_inputs: Vec<String> = active_client
-        .as_client()
-        .ports(None, None, jack::PortFlags::IS_OUTPUT)
-        .into_iter()
-        .filter(|p| !p.starts_with("fihhlab:"))
-        .collect();
-
-    let available_outputs: Vec<String> = active_client
-        .as_client()
-        .ports(None, None, jack::PortFlags::IS_INPUT)
-        .into_iter()
-        .filter(|p| !p.starts_with("fihhlab:"))
-        .collect();
-
-    let mut selected_input = String::new();
-    let mut selected_out_l = String::new();
-    let mut selected_out_r = String::new();
-
-    if let Some(mic) = available_inputs.iter().find(|p| p.contains("capture")) {
-        selected_input = mic.clone();
-        let _ = active_client.as_client().connect_ports_by_name(mic, "fihhlab:in_mono");
-    }
-    let playbacks: Vec<_> = available_outputs.iter().filter(|p| p.contains("playback")).collect();
-    if playbacks.len() >= 2 {
-        selected_out_l = playbacks[0].clone();
-        selected_out_r = playbacks[1].clone();
-        let _ = active_client.as_client().connect_ports_by_name("fihhlab:out_l", playbacks[0]);
-        let _ = active_client.as_client().connect_ports_by_name("fihhlab:out_r", playbacks[1]);
-    }
-
-    let (jack_ctrl, _) = Client::new("fihhlab_ctrl", ClientOptions::NO_START_SERVER).unwrap();
+    let (
+        _keep_alive,
+        audio_router,
+        available_inputs,
+        available_outputs,
+        selected_input,
+        selected_out_l,
+        selected_out_r,
+    ) = start_audio_engine(client, engine).expect("No se pudo iniciar el motor de audio");
 
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
@@ -273,7 +249,7 @@ fn main() -> eframe::Result<()> {
         sample_rate: sr as f32,
         reel_angle: 0.0,
         current_tab: ScreenTab::Tracks,
-        jack_ctrl,
+        audio_router,
         available_inputs,
         available_outputs,
         selected_input,

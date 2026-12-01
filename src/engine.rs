@@ -7,6 +7,7 @@ use crate::types::{
     WAVEFORM_BINS,
 };
 use hound::{SampleFormat, WavSpec, WavWriter};
+#[cfg(target_os = "linux")]
 use jack::{AudioIn, AudioOut, Client, Control, ProcessHandler, ProcessScope};
 use rtrb::{Consumer, Producer};
 use std::f32::consts::PI;
@@ -16,8 +17,11 @@ use std::path::PathBuf;
 use std::process::Command;
 
 pub struct FihhlabEngine {
+    #[cfg(target_os = "linux")]
     pub in_port: jack::Port<AudioIn>,
+    #[cfg(target_os = "linux")]
     pub out_l: jack::Port<AudioOut>,
+    #[cfg(target_os = "linux")]
     pub out_r: jack::Port<AudioOut>,
     pub cmd_rx: Consumer<TransportCmd>,
     pub ui_tx: Producer<UiTelemetry>,
@@ -667,10 +671,16 @@ impl FihhlabEngine {
             }
         }
     }
-}
 
-impl ProcessHandler for FihhlabEngine {
-    fn process(&mut self, _: &Client, ps: &ProcessScope) -> Control {
+    pub fn process_audio_buffers(
+        &mut self,
+        input: &[f32],
+        out_l: &mut [f32],
+        out_r: &mut [f32],
+        _has_in: bool,
+        _has_out_l: bool,
+        _has_out_r: bool,
+    ) {
         while let Ok(cmd) = self.cmd_rx.pop() {
             match cmd {
                 TransportCmd::NewProject { track_count } => {
@@ -1018,9 +1028,7 @@ impl ProcessHandler for FihhlabEngine {
             1.0
         };
 
-        let input = self.in_port.as_slice(ps);
-        let out_l = self.out_l.as_mut_slice(ps);
-        let out_r = self.out_r.as_mut_slice(ps);
+        let nframes = out_l.len().min(out_r.len());
         let mut peak = 0.0f32;
 
         let mut gain_l = [0.0f32; MAX_TRACKS];
@@ -1033,8 +1041,9 @@ impl ProcessHandler for FihhlabEngine {
 
         let mut ui_drum_step = None;
 
-        for i in 0..input.len() {
-            let raw_mic = if self.synth_focus || self.drums_focus { 0.0 } else { input[i] };
+        for i in 0..nframes {
+            let in_s = if i < input.len() { input[i] } else { 0.0 };
+            let raw_mic = if self.synth_focus || self.drums_focus { 0.0 } else { in_s };
             let target_gate = if raw_mic.abs() > 0.0025 { 1.0 } else { 0.0 };
             let coeff = if target_gate > self.gate_env { 0.03 } else { 0.001 };
             self.gate_env = flush_denormal(self.gate_env + (target_gate - self.gate_env) * coeff);
@@ -1260,7 +1269,7 @@ impl ProcessHandler for FihhlabEngine {
             out_r[i] = ((master_r + metro_click) * 0.82).tanh();
         }
 
-        self.telemetry_counter += input.len();
+        self.telemetry_counter += nframes;
         if self.telemetry_counter >= 1024 {
             self.telemetry_counter = 0;
             let mut peaks = [[0.0f32; WAVEFORM_BINS]; MAX_TRACKS];
@@ -1322,6 +1331,32 @@ impl ProcessHandler for FihhlabEngine {
                 status_banner: self.pending_banner.take(),
             });
         }
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl ProcessHandler for FihhlabEngine {
+    fn process(&mut self, _: &Client, ps: &ProcessScope) -> Control {
+        let in_slice = self.in_port.as_slice(ps);
+        let nframes = in_slice.len().min(4096);
+
+        let mut in_buf = [0.0f32; 4096];
+        let mut out_l_buf = [0.0f32; 4096];
+        let mut out_r_buf = [0.0f32; 4096];
+
+        in_buf[..nframes].copy_from_slice(&in_slice[..nframes]);
+
+        self.process_audio_buffers(
+            &in_buf[..nframes],
+            &mut out_l_buf[..nframes],
+            &mut out_r_buf[..nframes],
+            true,
+            true,
+            true,
+        );
+
+        self.out_l.as_mut_slice(ps)[..nframes].copy_from_slice(&out_l_buf[..nframes]);
+        self.out_r.as_mut_slice(ps)[..nframes].copy_from_slice(&out_r_buf[..nframes]);
 
         Control::Continue
     }

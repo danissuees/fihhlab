@@ -332,7 +332,7 @@ pub mod platform {
                     }
                 }
 
-                let _ = t_r.lock().unwrap();
+                drop(t_r.lock().unwrap());
                 thread::sleep(Duration::from_millis(4));
             }
         });

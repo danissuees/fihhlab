@@ -2,13 +2,13 @@ pub mod drums_ui;
 pub mod synth_ui;
 pub mod views;
 
+use crate::audio_io::platform::AudioRouter;
 use crate::drums::{DrumPreset, DRUM_BANKS, DRUM_STEPS, DRUM_VOICES};
 use crate::types::{
     projects_dir, AudioClip, ChordQuality, ExportFormat, TrackFxSettings, TransportCmd, UiTelemetry,
     MAX_TRACKS, STRUM_STRINGS,
 };
 use eframe::egui::{self, Color32, FontData, FontDefinitions, FontFamily, Pos2, Rect, Sense, Stroke, Vec2};
-use jack::Client;
 use rtrb::{Consumer, Producer};
 use std::f32::consts::PI;
 use std::time::{Duration, Instant};
@@ -62,7 +62,7 @@ pub struct FihhlabApp {
     pub sample_rate: f32,
     pub reel_angle: f32,
     pub current_tab: ScreenTab,
-    pub jack_ctrl: Client,
+    pub audio_router: AudioRouter,
     pub available_inputs: Vec<String>,
     pub available_outputs: Vec<String>,
     pub selected_input: String,
@@ -220,45 +220,19 @@ impl FihhlabApp {
     }
 
     pub fn refresh_audio_ports(&mut self) {
-        self.available_inputs = self
-            .jack_ctrl
-            .ports(None, None, jack::PortFlags::IS_OUTPUT)
-            .into_iter()
-            .filter(|p| !p.starts_with("fihhlab:"))
-            .collect();
-
-        self.available_outputs = self
-            .jack_ctrl
-            .ports(None, None, jack::PortFlags::IS_INPUT)
-            .into_iter()
-            .filter(|p| !p.starts_with("fihhlab:"))
-            .collect();
+        let (inputs, outputs) = self.audio_router.refresh_ports();
+        self.available_inputs = inputs;
+        self.available_outputs = outputs;
     }
 
     pub fn apply_audio_routing(&mut self) {
-        for inp in &self.available_inputs {
-            let _ = self.jack_ctrl.disconnect_ports_by_name(inp, "fihhlab:in_mono");
-        }
-        if !self.selected_input.is_empty() {
-            let _ = self
-                .jack_ctrl
-                .connect_ports_by_name(&self.selected_input, "fihhlab:in_mono");
-        }
-
-        for outp in &self.available_outputs {
-            let _ = self.jack_ctrl.disconnect_ports_by_name("fihhlab:out_l", outp);
-            let _ = self.jack_ctrl.disconnect_ports_by_name("fihhlab:out_r", outp);
-        }
-        if !self.selected_out_l.is_empty() {
-            let _ = self
-                .jack_ctrl
-                .connect_ports_by_name("fihhlab:out_l", &self.selected_out_l);
-        }
-        if !self.selected_out_r.is_empty() {
-            let _ = self
-                .jack_ctrl
-                .connect_ports_by_name("fihhlab:out_r", &self.selected_out_r);
-        }
+        self.audio_router.apply_routing(
+            &self.available_inputs,
+            &self.available_outputs,
+            &self.selected_input,
+            &self.selected_out_l,
+            &self.selected_out_r,
+        );
         self.set_banner("I/O ROUTED");
     }
 
@@ -606,7 +580,7 @@ impl FihhlabApp {
 
                         LauncherTab::Settings => {
                             ui.label(
-                                egui::RichText::new("AUDIO INTERFACE & JACK ROUTING")
+                                egui::RichText::new("AUDIO INTERFACE & ROUTING")
                                     .monospace()
                                     .size(12.0)
                                     .color(Color32::WHITE),
