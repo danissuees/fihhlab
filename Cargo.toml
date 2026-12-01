@@ -1,0 +1,10 @@
+[package]
+name = "fihhlab"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+eframe = "0.37.0"
+hound = "3.5.1"
+jack = "0.14.0"
+rtrb = "0.4.1"
