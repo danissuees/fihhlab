@@ -1572,7 +1572,7 @@ impl Vst3Plugin {
         #[cfg(target_os = "windows")]
         let _wgl_guard = {
             ensure_win32_ole_initialized();
-            win32_gui::WglContextGuard::save()
+            win32_gui::WglContextGuard::save_and_detach()
         };
 
         let bin = resolve_vst3_binary(path)?;
@@ -2379,7 +2379,7 @@ impl ClapPlugin {
             name: b"fihhlab\0".as_ptr() as *const c_char,
             vendor: b"fihhlab\0".as_ptr() as *const c_char,
             url: b"https://fihhlab.local\0".as_ptr() as *const c_char,
-            version: b"0.6.7\0".as_ptr() as *const c_char,
+            version: b"0.6.8\0".as_ptr() as *const c_char,
             get_extension: Some(clap_host_get_ext),
             request_restart: Some(clap_host_noop),
             request_process: Some(clap_host_noop),
@@ -3523,6 +3523,7 @@ mod win32_gui {
     type AdjustWindowRectExFn = unsafe extern "system" fn(*mut WinRect, u32, i32, u32) -> i32;
     type DestroyWindowFn = unsafe extern "system" fn(*mut c_void) -> i32;
     type ShowWindowFn = unsafe extern "system" fn(*mut c_void, i32) -> i32;
+    type UpdateWindowFn = unsafe extern "system" fn(*mut c_void) -> i32;
     type SetWindowPosFn = unsafe extern "system" fn(*mut c_void, *mut c_void, i32, i32, i32, i32, u32) -> i32;
     type IsWindowFn = unsafe extern "system" fn(*mut c_void) -> i32;
     type SetWindowLongPtrWFn = unsafe extern "system" fn(*mut c_void, i32, isize) -> isize;
@@ -3541,11 +3542,21 @@ mod win32_gui {
     pub struct WglContextGuard {
         dc: *mut c_void,
         glrc: *mut c_void,
+        get_dc: Option<WglGetCurrentDcFn>,
+        get_ctx: Option<WglGetCurrentContextFn>,
         make_current: Option<WglMakeCurrentFn>,
     }
 
     impl WglContextGuard {
         pub fn save() -> Self {
+            Self::save_inner(false)
+        }
+
+        pub fn save_and_detach() -> Self {
+            Self::save_inner(true)
+        }
+
+        fn save_inner(detach: bool) -> Self {
             WGL_API.with(|cell| {
                 let mut slot = cell.borrow_mut();
                 if slot.is_none() {
@@ -3570,15 +3581,24 @@ mod win32_gui {
                 if let Some(ref api) = *slot {
                     let dc = unsafe { (api.get_dc)() };
                     let glrc = unsafe { (api.get_ctx)() };
+                    if detach && !glrc.is_null() {
+                        unsafe {
+                            let _ = (api.make_current)(std::ptr::null_mut(), std::ptr::null_mut());
+                        }
+                    }
                     WglContextGuard {
                         dc,
                         glrc,
+                        get_dc: Some(api.get_dc),
+                        get_ctx: Some(api.get_ctx),
                         make_current: Some(api.make_current),
                     }
                 } else {
                     WglContextGuard {
                         dc: std::ptr::null_mut(),
                         glrc: std::ptr::null_mut(),
+                        get_dc: None,
+                        get_ctx: None,
                         make_current: None,
                     }
                 }
@@ -3589,9 +3609,11 @@ mod win32_gui {
     impl Drop for WglContextGuard {
         fn drop(&mut self) {
             if !self.glrc.is_null() {
-                if let Some(mc) = self.make_current {
+                if let (Some(gdc), Some(gctx), Some(mc)) = (self.get_dc, self.get_ctx, self.make_current) {
                     unsafe {
-                        let _ = mc(self.dc, self.glrc);
+                        if gctx() != self.glrc || gdc() != self.dc {
+                            let _ = mc(self.dc, self.glrc);
+                        }
                     }
                 }
             }
@@ -3605,6 +3627,7 @@ mod win32_gui {
         adjust_rect: AdjustWindowRectExFn,
         destroy_win: DestroyWindowFn,
         show_win: ShowWindowFn,
+        update_win: UpdateWindowFn,
         set_pos: SetWindowPosFn,
         is_win: IsWindowFn,
         set_long_ptr: SetWindowLongPtrWFn,
@@ -3692,6 +3715,7 @@ mod win32_gui {
                     adjust_rect,
                     destroy_win,
                     show_win,
+                    update_win,
                     set_pos,
                     is_win,
                     set_long_ptr,
@@ -3706,6 +3730,7 @@ mod win32_gui {
                         *user32.get::<AdjustWindowRectExFn>(b"AdjustWindowRectEx\0").map_err(|e| e.to_string())?,
                         *user32.get::<DestroyWindowFn>(b"DestroyWindow\0").map_err(|e| e.to_string())?,
                         *user32.get::<ShowWindowFn>(b"ShowWindow\0").map_err(|e| e.to_string())?,
+                        *user32.get::<UpdateWindowFn>(b"UpdateWindow\0").map_err(|e| e.to_string())?,
                         *user32.get::<SetWindowPosFn>(b"SetWindowPos\0").map_err(|e| e.to_string())?,
                         *user32.get::<IsWindowFn>(b"IsWindow\0").map_err(|e| e.to_string())?,
                         *user32.get::<SetWindowLongPtrWFn>(b"SetWindowLongPtrW\0").map_err(|e| e.to_string())?,
@@ -3745,6 +3770,7 @@ mod win32_gui {
                     adjust_rect,
                     destroy_win,
                     show_win,
+                    update_win,
                     set_pos,
                     is_win,
                     set_long_ptr,
@@ -3786,7 +3812,7 @@ mod win32_gui {
         lib: Arc<Library>,
     ) -> Result<(), String> {
         ensure_ole();
-        let _wgl_guard = WglContextGuard::save();
+        let _wgl_guard = WglContextGuard::save_and_detach();
         let style = WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN | WS_CLIPSIBLINGS;
 
         let mut win_w = 820i32;
@@ -3962,7 +3988,10 @@ mod win32_gui {
         }
 
         let _ = with_api(|api| {
-            unsafe { (api.show_win)(hwnd, SW_SHOW) };
+            unsafe {
+                (api.show_win)(hwnd, SW_SHOW);
+                (api.update_win)(hwnd);
+            }
             Ok(())
         });
 
@@ -3987,9 +4016,14 @@ mod win32_gui {
 
     pub fn poll_all() {
         let style = WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN | WS_CLIPSIBLINGS;
-        let _wgl_guard = WglContextGuard::save();
         ACTIVE_EDITORS.with(|list| {
-            let mut editors = list.borrow_mut();
+            let Ok(mut editors) = list.try_borrow_mut() else {
+                return;
+            };
+            if editors.is_empty() {
+                return;
+            }
+            let _wgl_guard = WglContextGuard::save();
             let mut i = 0;
             while i < editors.len() {
                 let mut should_close = !editors[i].open_flag.load(Ordering::Relaxed);
