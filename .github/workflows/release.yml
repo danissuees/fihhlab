@@ -1,0 +1,115 @@
+name: Release fihhlab (Windows + Linux)
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v0.6.8)'
+        required: true
+        default: 'v0.6.7'
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build Windows Release (MSVC)
+        run: cargo build --release
+
+      - name: Package Windows Binary + SHA256
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item target/release/fihhlab.exe dist/fihhlab-windows-x86_64.exe
+          $hash = (Get-FileHash dist/fihhlab-windows-x86_64.exe -Algorithm SHA256).Hash.ToLower()
+          "$hash  fihhlab-windows-x86_64.exe" | Set-Content -NoNewline -Encoding ascii dist/fihhlab-windows-x86_64.exe.sha256
+
+      - name: Build Windows Installer (Inno Setup)
+        shell: pwsh
+        run: |
+          $ver = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"').Matches[0].Groups[1].Value
+          iscc /DMyAppVersion=$ver installer/fihhlab.iss
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-dist
+          path: |
+            dist/fihhlab-windows-x86_64.exe
+            dist/fihhlab-windows-x86_64.exe.sha256
+            dist/fihhlab-setup.exe
+
+  build-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install Linux Audio & GUI Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libasound2-dev libjack-jackd2-dev libx11-dev libxkbcommon-dev libwayland-dev libgtk-3-dev
+
+      - name: Build Linux Release
+        run: cargo build --release
+
+      - name: Package Linux Binary + SHA256
+        run: |
+          mkdir -p dist
+          cp target/release/fihhlab dist/fihhlab-linux-x86_64
+          chmod +x dist/fihhlab-linux-x86_64
+          (cd dist && sha256sum fihhlab-linux-x86_64 > fihhlab-linux-x86_64.sha256)
+          cp installer/install_linux.sh dist/install_linux.sh
+          cp assets/fihhlab.png dist/fihhlab.png
+          chmod +x dist/install_linux.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-dist
+          path: |
+            dist/fihhlab-linux-x86_64
+            dist/fihhlab-linux-x86_64.sha256
+            dist/install_linux.sh
+            dist/fihhlab.png
+
+  publish:
+    needs: [build-windows, build-linux]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-files
+          merge-multiple: true
+
+      - name: Determine Tag
+        id: tag
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "name=${{ github.event.inputs.tag }}" >> $GITHUB_OUTPUT
+          else
+            echo "name=${GITHUB_REF_NAME}" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.tag.outputs.name }}
+          name: fihhlab ${{ steps.tag.outputs.name }}
+          generate_release_notes: true
+          files: |
+            release-files/fihhlab-setup.exe
+            release-files/fihhlab-windows-x86_64.exe
+            release-files/fihhlab-windows-x86_64.exe.sha256
+            release-files/fihhlab-linux-x86_64
+            release-files/fihhlab-linux-x86_64.sha256
+            release-files/install_linux.sh
+            release-files/fihhlab.png
