@@ -4,14 +4,14 @@ DAW ligero desarrollado en Rust para Windows y Linux, enfocado en baja latencia,
 
 ## Funciones
 
-- **Tracks (4 / 8 / 12 pistas):** audio, MIDI, batería, automatizaciones, multi-selección con `Alt + arrastrar`, loops, recortes no destructivos, zoom libre y seguimiento de cursor (`FOLLOW`).
+- **Tracks (4 / 8 / 12 pistas):** audio, MIDI, batería, automatizaciones (track, parámetros de VST y volumen/efectos del tape master), multi-selección con `Alt + arrastrar`, loops ilimitados, recortes no destructivos, zoom libre y seguimiento de cursor (`FOLLOW`).
 - **Piano Roll:** acordes con `Ctrl + click`, arpegios con `Shift + click`, arpegiador basado en otro clip, progresiones y reconocimiento automático de acordes.
 - **Amps y Pedales:** amplificadores, gabinetes, cadena de pedales arrastrables, afinador integrado y presets editables.
-- **Synths y Drums:** motores de sintetizador, caja de ritmos con kits acústicos y electrónicos, y soporte para controladores y pads MIDI.
+- **Synths y Drums:** motores de sintetizador (incluyendo **Bass Lab** con 16 bajos dedicados y **modo Orchid** con acordes, voicings, strum, slop, arpegiador, arpa y patrones), caja de ritmos con kits acústicos y electrónicos, y soporte para controladores y pads MIDI.
 - **Rack y Plugins:** mixer por canal, efectos integrados, tape master interactivo y soporte para plugins **VST3, VST2, CLAP y LADSPA**.
 - **Audio:** **ASIO** (ASIO4ALL y drivers nativos) y **WASAPI** en Windows; **PipeWire / JACK** en Linux.
 - **Importar y Exportar:** importación de múltiples formatos de audio (WAV, MP3, FLAC, OGG, M4A, etc.), guardado completo en archivos `.fihh` con recuperación ante cierres inesperados, y exportación a WAV, MP3 o stems.
-- **Remote:** control remoto desde el teléfono mediante código QR en la misma red Wi-Fi.
+- **Remote:** control remoto desde el teléfono mediante código QR en la misma red Wi-Fi (mixer, rack, pedales, synths y modo Orchid táctil).
 - **Actualizaciones:** actualización directa desde la aplicación mediante GitHub Releases.
 
 ## Instalación

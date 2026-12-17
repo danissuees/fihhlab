@@ -765,8 +765,10 @@ fn serialize_state_json(t: &UiTelemetry, theme_mode: u8, synth_sustain: bool) ->
         let s_pname = json_escape(s_presets.get(s_pidx).map(|p| p.name).unwrap_or("DEFAULT"));
         let s_par = t.track_synth_params[i];
         let pb = &fx.amp.pedals;
+        let is_op1 = s_eng == crate::types::SynthEngine::Op1Synth;
+        let has_mod = s_eng.uses_modulation();
         s.push_str(&format!(
-            "{{\"i\":{},\"role\":\"{}\",\"vol\":{:.3},\"pan\":{:.3},\"m\":{},\"s\":{},\"pk\":{:.3},\"pl\":{:.3},\"pr\":{:.3},\"eq\":[{:.2},{:.2},{:.2}],\"dly\":[{},{:.3},{:.3}],\"rev\":[{},{:.3},{:.3}],\"chr\":[{},{:.3},{:.3}],\"chp\":[{},{:.3},{:.3}],\"syn\":{{\"eng\":{},\"ename\":\"{}\",\"strum\":{},\"pidx\":{},\"pname\":\"{}\",\"vol\":{:.2},\"col\":{:.2},\"rel\":{:.5},\"sus\":{}}},\"amp\":{{\"on\":{},\"mute\":{},\"pidx\":{},\"pname\":\"{}\",\"g\":{:.3},\"b\":{:.3},\"m\":{:.3},\"t\":{:.3},\"p\":{:.3},\"mv\":{:.3},\"chain\":[",
+            "{{\"i\":{},\"role\":\"{}\",\"vol\":{:.3},\"pan\":{:.3},\"m\":{},\"s\":{},\"pk\":{:.3},\"pl\":{:.3},\"pr\":{:.3},\"eq\":[{:.2},{:.2},{:.2}],\"dly\":[{},{:.3},{:.3}],\"rev\":[{},{:.3},{:.3}],\"chr\":[{},{:.3},{:.3}],\"chp\":[{},{:.3},{:.3}],\"syn\":{{\"eng\":{},\"ename\":\"{}\",\"strum\":{},\"op1\":{},\"has_mod\":{},\"mono\":{},\"pidx\":{},\"pname\":\"{}\",\"vol\":{:.2},\"col\":{:.2},\"rel\":{:.5},\"sus\":{}}},\"amp\":{{\"on\":{},\"mute\":{},\"pidx\":{},\"pname\":\"{}\",\"g\":{:.3},\"b\":{:.3},\"m\":{:.3},\"t\":{:.3},\"p\":{:.3},\"mv\":{:.3},\"chain\":[",
             i,
             role_str,
             fx.volume,
@@ -794,6 +796,9 @@ fn serialize_state_json(t: &UiTelemetry, theme_mode: u8, synth_sustain: bool) ->
             s_eng as usize,
             json_escape(s_eng.label()),
             s_eng.uses_strumplate(),
+            is_op1,
+            has_mod,
+            s_par.mono_mode,
             s_pidx,
             s_pname,
             s_par.volume,
@@ -844,6 +849,30 @@ fn serialize_state_json(t: &UiTelemetry, theme_mode: u8, synth_sustain: bool) ->
 }
 
 /// Parses URL-encoded key=value pairs (`cmd=vol&t=0&v=0.85`) for ultra-simple, zero-crate reliability.
+fn url_decode(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            let h1 = (bytes[i + 1] as char).to_digit(16);
+            let h2 = (bytes[i + 2] as char).to_digit(16);
+            if let (Some(a), Some(b)) = (h1, h2) {
+                out.push(((a << 4) | b) as u8);
+                i += 3;
+                continue;
+            }
+        } else if bytes[i] == b'+' {
+            out.push(b' ');
+            i += 1;
+            continue;
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
 fn apply_remote_command(
     body: &str,
     state: &Arc<Mutex<SharedRemoteState>>,
@@ -852,7 +881,7 @@ fn apply_remote_command(
     let mut cmd = "";
     let mut t: usize = 0;
     let mut v: f32 = 0.0;
-    let mut p = "";
+    let mut p_raw = "";
     let mut k: usize = 0;
 
     for pair in body.split('&') {
@@ -861,12 +890,14 @@ fn apply_remote_command(
                 "cmd" => cmd = val.trim(),
                 "t" => t = val.trim().parse().unwrap_or(0),
                 "v" => v = val.trim().parse().unwrap_or(0.0),
-                "p" => p = val.trim(),
+                "p" => p_raw = val.trim(),
                 "k" => k = val.trim().parse().unwrap_or(0),
                 _ => {}
             }
         }
     }
+    let p_decoded = url_decode(p_raw);
+    let p = p_decoded.as_str();
 
     let mut st = match state.lock() {
         Ok(g) => g,
@@ -1120,8 +1151,22 @@ fn apply_remote_command(
             let _ = cmd_tx.send(TransportCmd::SetTrackFx(safe_t, fx));
         }
         "synth_focus" => {
+            let focused = v > 0.5;
             let _ = cmd_tx.send(TransportCmd::SelectTrack(safe_t));
-            let _ = cmd_tx.send(TransportCmd::SetSynthFocus(v > 0.5));
+            let _ = cmd_tx.send(TransportCmd::SetSynthFocus(focused));
+            if focused {
+                let _ = cmd_tx.send(TransportCmd::SetDrumsFocus(false));
+                let _ = cmd_tx.send(TransportCmd::SetTunerFocus(false));
+                let eng = st.telemetry.track_synth_engine[safe_t];
+                let pidx = st.telemetry.track_synth_preset[safe_t];
+                let par = st.telemetry.track_synth_params[safe_t];
+                let _ = cmd_tx.send(TransportCmd::SetTrackSynth {
+                    track: safe_t,
+                    engine: eng,
+                    preset_idx: pidx,
+                    params: par,
+                });
+            }
         }
         "synth_eng" => {
             let cur = st.telemetry.track_synth_engine[safe_t] as usize;
@@ -1222,6 +1267,10 @@ fn apply_remote_command(
                     let _ = cmd_tx.send(TransportCmd::SetSynthSustain(st.synth_sustain));
                     return true;
                 }
+                "mono" => {
+                    par.mono_mode = !par.mono_mode;
+                    let _ = cmd_tx.send(TransportCmd::SetSynthMono(par.mono_mode));
+                }
                 _ => return false,
             }
             st.telemetry.track_synth_params[safe_t] = par;
@@ -1234,12 +1283,35 @@ fn apply_remote_command(
         }
         "note_on" => {
             let midi = (v.round() as i32).clamp(24, 108);
+            let _ = cmd_tx.send(TransportCmd::SetDrumsFocus(false));
+            let _ = cmd_tx.send(TransportCmd::SetTunerFocus(false));
             let _ = cmd_tx.send(TransportCmd::SetSynthFocus(true));
             let _ = cmd_tx.send(TransportCmd::SynthNoteOn(midi));
         }
         "note_off" => {
             let midi = (v.round() as i32).clamp(24, 108);
             let _ = cmd_tx.send(TransportCmd::SynthNoteOff(midi));
+        }
+        "notes_batch" => {
+            // Single-request chord batch for low-latency Wi-Fi Orchid playback: "off:60,64|on:62,65,69"
+            let _ = cmd_tx.send(TransportCmd::SetDrumsFocus(false));
+            let _ = cmd_tx.send(TransportCmd::SetTunerFocus(false));
+            let _ = cmd_tx.send(TransportCmd::SetSynthFocus(true));
+            for seg in p.split('|') {
+                if let Some(rest) = seg.strip_prefix("off:") {
+                    for tok in rest.split(',') {
+                        if let Ok(m) = tok.trim().parse::<i32>() {
+                            let _ = cmd_tx.send(TransportCmd::SynthNoteOff(m.clamp(24, 108)));
+                        }
+                    }
+                } else if let Some(rest) = seg.strip_prefix("on:") {
+                    for tok in rest.split(',') {
+                        if let Ok(m) = tok.trim().parse::<i32>() {
+                            let _ = cmd_tx.send(TransportCmd::SynthNoteOn(m.clamp(24, 108)));
+                        }
+                    }
+                }
+            }
         }
         "chord" => {
             let root = (v.round() as i32).clamp(36, 72);
@@ -1318,21 +1390,23 @@ html,body{margin:0;padding:0;background:var(--chassis);color:var(--txt);font-fam
 .fs-go{padding:14px 26px;border-radius:10px;background:var(--accent);color:#fff;border:none;font-family:inherit;font-size:14px;font-weight:700;letter-spacing:1.2px;cursor:pointer;box-shadow:0 6px 20px rgba(0,0,0,0.5);}
 
 .app{display:flex;flex-direction:column;height:100%;width:100%;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);}
-.hdr{display:flex;align-items:center;justify-content:space-between;padding:5px 8px;background:var(--panel);border-bottom:1px solid var(--panel-b);gap:6px;flex-shrink:0;}
-.brand{display:flex;align-items:center;gap:6px;font-weight:700;font-size:11px;letter-spacing:1px;white-space:nowrap;}
-.dot{width:8px;height:8px;border-radius:50%;background:var(--coral);flex-shrink:0;}
-.dot.ok{background:var(--mint);box-shadow:0 0 8px var(--mint);}
-.bpm{color:var(--cyan);font-size:10px;padding:3px 6px;border-radius:4px;background:var(--surface);border:1px solid var(--panel-b);}
-.transport,.tabs{display:flex;gap:4px;align-items:center;flex-wrap:nowrap;}
-.btn{background:var(--surface-alt);color:var(--txt);border:1px solid var(--panel-b);border-radius:6px;padding:7px 11px;min-height:34px;font-family:inherit;font-size:10.5px;font-weight:700;letter-spacing:0.5px;cursor:pointer;white-space:nowrap;display:inline-flex;align-items:center;justify-content:center;}
+.hdr{display:flex;align-items:center;justify-content:space-between;padding:6px 10px;background:linear-gradient(to bottom,var(--panel),var(--surface-alt));border-bottom:1.5px solid var(--panel-b);gap:8px;flex-shrink:0;box-shadow:0 2px 10px rgba(0,0,0,0.28);}
+.brand{display:flex;align-items:center;gap:7px;font-weight:800;font-size:11.5px;letter-spacing:1.3px;white-space:nowrap;}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--coral);flex-shrink:0;transition:background 180ms,box-shadow 180ms;}
+.dot.ok{background:var(--mint);box-shadow:0 0 10px var(--mint);}
+.bpm{color:var(--cyan);font-size:10px;font-weight:700;padding:3px 7px;border-radius:5px;background:var(--surface);border:1px solid var(--panel-b);box-shadow:inset 0 1px 3px rgba(0,0,0,0.4);}
+.transport{display:flex;gap:4px;align-items:center;flex-wrap:nowrap;}
+.tabs{display:flex;gap:3px;align-items:center;background:var(--surface);padding:3px;border-radius:8px;border:1px solid var(--panel-b);}
+.tabs .btn{border:none;min-height:28px;padding:5px 10px;border-radius:6px;background:transparent;}
+.btn{background:var(--surface-alt);color:var(--txt);border:1px solid var(--panel-b);border-radius:7px;padding:6px 11px;min-height:33px;font-family:inherit;font-size:10px;font-weight:700;letter-spacing:0.6px;cursor:pointer;white-space:nowrap;display:inline-flex;align-items:center;justify-content:center;transition:transform 70ms,background 120ms,border-color 120ms,box-shadow 120ms;box-shadow:0 1px 2px rgba(0,0,0,0.25);}
 .tbtn{min-width:38px;min-height:34px;padding:0 10px;font-size:15px;line-height:1;}
-.btn:active{transform:scale(0.95);}
-.btn.tab-on{background:var(--accent);color:#fff;border-color:var(--accent);}
-.btn.on-mint{background:var(--mint);color:#0b120e;border-color:var(--mint);}
-.btn.on-coral{background:var(--coral);color:#fff;border-color:var(--coral);}
-.btn.on-amber{background:var(--amber);color:#14120a;border-color:var(--amber);}
-.btn.on-cyan{background:var(--cyan);color:#081418;border-color:var(--cyan);}
-.btn.on-orange{background:var(--orange);color:#fff;border-color:var(--orange);}
+.btn:active{transform:translateY(1px) scale(0.96);}
+.btn.tab-on{background:var(--accent);color:#fff;border-color:var(--accent);box-shadow:0 2px 8px rgba(0,0,0,0.35);}
+.btn.on-mint{background:var(--mint);color:#09140e;border-color:var(--mint);box-shadow:0 0 10px rgba(50,217,138,0.35);}
+.btn.on-coral{background:var(--coral);color:#fff;border-color:var(--coral);box-shadow:0 0 10px rgba(232,72,85,0.4);}
+.btn.on-amber{background:var(--amber);color:#141008;border-color:var(--amber);}
+.btn.on-cyan{background:var(--cyan);color:#06141a;border-color:var(--cyan);}
+.btn.on-orange{background:var(--orange);color:#fff;border-color:var(--orange);box-shadow:0 0 10px rgba(245,106,42,0.38);}
 .btn.on-violet{background:var(--violet);color:#fff;border-color:var(--violet);}
 
 .body{flex:1;min-height:0;overflow:hidden;padding:7px;position:relative;}
@@ -1431,14 +1505,42 @@ html,body{margin:0;padding:0;background:var(--chassis);color:var(--txt);font-fam
 .pick-item{background:var(--surface-alt);border:1px solid var(--panel-b);border-radius:7px;padding:9px 10px;cursor:pointer;text-align:left;font-family:inherit;color:var(--txt);}
 .pick-item.sel{border-color:var(--accent);background:rgba(245,106,42,0.16);}
 
-/* SYNTHS */
-.syn-top{display:flex;align-items:center;gap:5px;background:var(--panel);border:1px solid var(--panel-b);border-radius:8px;padding:5px 8px;flex-shrink:0;overflow-x:auto;}
-.syn-play{flex:1;min-height:0;background:var(--surface);border:1px solid var(--panel-b);border-radius:8px;padding:8px;display:flex;gap:8px;overflow:hidden;touch-action:none;}
-.piano{position:relative;flex:1;height:100%;display:flex;gap:2px;touch-action:none;}
-.wkey{flex:1;height:100%;background:linear-gradient(to bottom,#eef1f6,#d8dee8);border:1px solid #222630;border-radius:0 0 6px 6px;display:flex;align-items:flex-end;justify-content:center;padding-bottom:6px;font-size:9px;font-weight:700;color:#4a5262;position:relative;}
-.wkey.down{background:linear-gradient(to bottom,var(--orange),#d45218);color:#fff;}
-.bkey{position:absolute;top:0;height:60%;width:5.4%;background:linear-gradient(to bottom,#262a34,#111318);border:1px solid #000;border-radius:0 0 5px 5px;z-index:5;box-shadow:0 3px 6px rgba(0,0,0,0.5);}
+/* SYNTHS + ORCHID HARDWARE DECK */
+.syn-top{display:flex;align-items:center;gap:5px;background:var(--panel);border:1px solid var(--panel-b);border-radius:9px;padding:5px 8px;flex-shrink:0;overflow-x:auto;box-shadow:0 2px 8px rgba(0,0,0,0.2);}
+.syn-play{flex:1;min-height:0;background:var(--surface);border:1.5px solid var(--panel-b);border-radius:10px;padding:8px;display:flex;gap:8px;overflow:hidden;touch-action:none;box-shadow:inset 0 2px 10px rgba(0,0,0,0.45);}
+.piano{position:relative;flex:1;height:100%;display:flex;gap:2px;touch-action:none;padding-top:5px;border-top:3px solid #9c242c;border-radius:4px;}
+.piano.orchid-kb{border-top-color:var(--mint);}
+.wkey{flex:1;height:100%;background:linear-gradient(to bottom,#f6f7fa 0%,#e5e9f0 88%,#cfd5e0 100%);border:1px solid #222630;border-radius:0 0 7px 7px;display:flex;align-items:flex-end;justify-content:center;padding-bottom:7px;font-size:9px;font-weight:700;color:#4a5262;position:relative;box-shadow:inset 0 -4px 0 rgba(0,0,0,0.12);transition:background 55ms;}
+.wkey.down{background:linear-gradient(to bottom,var(--orange),#d45218);color:#fff;box-shadow:inset 0 -1px 0 rgba(0,0,0,0.2);}
+.wkey.o-root{background:linear-gradient(to bottom,var(--orange),#d64d14);color:#fff;}
+.wkey.o-tone{background:linear-gradient(to bottom,var(--mint),#1cb872);color:#06160e;}
+.wkey.o-bass{background:linear-gradient(to bottom,var(--amber),#d49514);color:#141006;}
+.bkey{position:absolute;top:5px;height:58%;width:5.4%;background:linear-gradient(to bottom,#323744 0%,#151820 82%,#0c0e13 100%);border:1px solid #000;border-radius:0 0 5px 5px;z-index:5;box-shadow:0 4px 8px rgba(0,0,0,0.55),inset 1px 0 0 rgba(255,255,255,0.14);transition:background 55ms;}
+.piano.orchid-kb .bkey{width:8.2%;}
 .bkey.down{background:linear-gradient(to bottom,var(--cyan),#1a8fa8);}
+.bkey.o-root{background:linear-gradient(to bottom,var(--orange),#c44412);}
+.bkey.o-tone{background:linear-gradient(to bottom,var(--mint),#17995e);}
+.bkey.o-bass{background:linear-gradient(to bottom,var(--amber),#c48810);}
+
+/* ORCHID TOUCH CONSOLE */
+.orc-left{width:44%;min-width:255px;display:flex;flex-direction:column;gap:5px;height:100%;}
+.orc-oled{background:#06080c;border:1.5px solid var(--panel-b);border-radius:8px;padding:6px 9px;display:flex;align-items:center;justify-content:space-between;gap:6px;box-shadow:inset 0 2px 8px rgba(0,0,0,0.7);}
+.orc-chord{font-size:17px;font-weight:800;letter-spacing:0.6px;color:var(--orange);line-height:1;}
+.orc-meta{font-size:9px;font-weight:700;color:var(--amber);letter-spacing:0.5px;}
+.orc-grid{flex:1;display:grid;grid-template-columns:repeat(4,1fr);grid-template-rows:repeat(2,1fr);gap:5px;touch-action:none;}
+.obtn{background:linear-gradient(to bottom,var(--panel),var(--surface-alt));border:1.5px solid var(--panel-b);border-radius:8px;color:var(--txt);font-family:inherit;font-size:11px;font-weight:800;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;cursor:pointer;position:relative;box-shadow:0 2px 5px rgba(0,0,0,0.35);}
+.obtn::after{content:"";width:14px;height:3px;border-radius:2px;background:rgba(255,255,255,0.14);}
+.obtn.type-on{background:linear-gradient(to bottom,var(--orange),#d45218);border-color:#ffb088;color:#120804;box-shadow:0 0 12px rgba(245,106,42,0.5);}
+.obtn.type-on::after{background:#fff;}
+.obtn.ext-on{background:linear-gradient(to bottom,var(--cyan),#1e9ec0);border-color:#a8ecff;color:#05141a;box-shadow:0 0 12px rgba(56,200,232,0.45);}
+.obtn.ext-on::after{background:#fff;}
+.orc-row{display:flex;gap:4px;align-items:center;}
+.orc-row .btn{min-height:28px;padding:4px 7px;font-size:9px;flex:1;}
+.orc-modes{display:grid;grid-template-columns:repeat(6,1fr);gap:3px;}
+.orc-modes .btn{min-height:26px;padding:3px 2px;font-size:8.5px;}
+.orc-sub{display:flex;align-items:center;gap:5px;background:var(--panel);border:1px solid var(--panel-b);border-radius:7px;padding:4px 7px;min-height:30px;}
+.orc-range{flex:1;accent-color:var(--mint);height:16px;}
+
 .omni-chords{width:54%;display:flex;flex-direction:column;gap:5px;}
 .omni-q{display:flex;gap:4px;}
 .omni-q .btn{flex:1;padding:6px 4px;}
@@ -1537,6 +1639,188 @@ const NOTES=['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
 let state=null, catalog=null, curTab='mixer', selTrack=0, draggingKey=null, lastSend=0;
 let builtTrackCount=-1, builtPedalSig='', builtSynthMode='', unlockedStrip=null;
 let synthOctave=4, omniQuality=0, omniRoot=60, omniLatched=false;
+const ORCHID_VOICINGS=['CLOSE','INV 1','INV 2','DROP 2','OPEN','SHELL','LOW','HIGH','WIDE'];
+const ORCHID_MODES=['CHORD','STRUM','SLOP','ARP','HARP','PAT'];
+const ORCHID_ARP_DIRS=['UP','DN','U/D','RND'];
+const ORCHID_DIVS=[['1/4',1.0],['1/8',0.5],['1/16',0.25],['1/8T',1/3]];
+const ORCHID_PATS=[
+  ['PULSE',[1,0,1,0,1,0,1,0,1,0,1,0,1,0,1,0]],
+  ['SYNCO',[1,0,0,1,0,0,1,0,0,1,0,0,1,0,1,0]],
+  ['HOUSE',[1,0,0,1,0,0,1,0,0,0,1,0,1,0,0,0]],
+  ['STAB', [1,0,0,0,0,0,1,0,0,1,0,0,0,0,1,0]],
+];
+const orc={
+  on:false, base:2, ext:[false,false,false,false], voicing:0, mode:0, amount:0.35,
+  arpDir:0, divIdx:1, patIdx:1, bassOn:true, hold:false,
+  activeRoot:null, sounding:[], bassNote:null, timers:[], seqTimer:null, seqStep:0, arpLast:null,
+  keyEls:new Map(),
+};
+function sendBatch(offs, ons){
+  const parts=[];
+  if(offs.length) parts.push('off:'+offs.join(','));
+  if(ons.length) parts.push('on:'+ons.join(','));
+  if(parts.length) send('notes_batch',{t:selTrack,p:parts.join('|')});
+}
+function orchidChordName(root){
+  const r=NOTES[((root%12)+12)%12];
+  const [e6,em7,emaj7,e9]=orc.ext;
+  let suf='';
+  if(orc.base===2){ // MAJ
+    if(e6&&em7) suf='13'; else if(e6&&emaj7) suf='maj13'; else if(em7&&emaj7) suf='11';
+    else if(e6&&e9) suf='6/9'; else if(e6) suf='6'; else if(em7&&e9) suf='9';
+    else if(em7) suf='7'; else if(emaj7&&e9) suf='maj9'; else if(emaj7) suf='maj7'; else if(e9) suf='add9';
+  } else if(orc.base===1){ // MIN
+    if(e6&&em7) suf='m13'; else if(e6&&emaj7) suf='m(maj13)'; else if(em7&&emaj7) suf='m11';
+    else if(e6&&e9) suf='m6/9'; else if(e6) suf='m6'; else if(em7&&e9) suf='m9';
+    else if(em7) suf='m7'; else if(emaj7&&e9) suf='m(maj9)'; else if(emaj7) suf='m(maj7)';
+    else if(e9) suf='m(add9)'; else suf='m';
+  } else if(orc.base===0){ // DIM
+    if(emaj7) suf='dim(maj7)'; else if(e6&&em7) suf='m7b5(13)'; else if(e6) suf='dim7';
+    else if(em7&&e9) suf='m9b5'; else if(em7) suf='m7b5'; else if(e9) suf='dim(add9)'; else suf='dim';
+  } else { // SUS
+    if(e6&&em7) suf='13sus4'; else if(e6&&emaj7) suf='maj13sus4'; else if(em7&&emaj7) suf='11sus4';
+    else if(e9&&!e6&&!em7&&!emaj7) suf='sus2'; else if(e6) suf='sus4(6)';
+    else if(em7&&e9) suf='9sus4'; else if(em7) suf='7sus4'; else if(emaj7) suf='maj7sus4'; else suf='sus4';
+  }
+  return r+suf;
+}
+function orchidBuildNotes(root){
+  const [e6,em7,emaj7,e9]=orc.ext;
+  let ivs=orc.base===2?[0,4,7]:orc.base===1?[0,3,7]:orc.base===0?[0,3,6]:(e9&&!e6&&!em7&&!emaj7?[0,2,7]:[0,5,7]);
+  if(e6) ivs.push(9);
+  if(em7) ivs.push(10);
+  if(emaj7) ivs.push(11);
+  if(e9 && !(orc.base===3&&!e6&&!em7&&!emaj7)) ivs.push(14);
+  if(em7&&emaj7) ivs.push(17);
+  let notes=[...new Set(ivs.map(iv=>Math.max(36,Math.min(96,root+iv))))].sort((a,b)=>a-b);
+  const v=orc.voicing;
+  if(v===1&&notes.length>=3) notes[0]=Math.min(96,notes[0]+12);
+  else if(v===2&&notes.length>=3){ notes[0]=Math.min(96,notes[0]+12); notes[1]=Math.min(96,notes[1]+12); }
+  else if(v===3&&notes.length>=3) notes[notes.length-2]=Math.max(36,notes[notes.length-2]-12);
+  else if(v===4&&notes.length>=3) notes[1]=Math.min(96,notes[1]+12);
+  else if(v===5){ if(notes.length>=4) notes.splice(2,1); else if(notes.length===3) notes[1]=Math.min(96,notes[1]+12); }
+  else if(v===6) notes=notes.map(n=>Math.max(36,n-12));
+  else if(v===7) notes=notes.map(n=>Math.min(96,n+12));
+  else if(v===8&&notes.length>=3){ const top=Math.min(96,notes[0]+12); notes[1]=Math.min(96,notes[1]+12); notes.push(top); }
+  return [...new Set(notes)].sort((a,b)=>a-b);
+}
+function orchidBassMidi(root){
+  let b=root-12;
+  while(b>52) b-=12;
+  while(b<28) b+=12;
+  return b;
+}
+function orchidRefreshHighlights(){
+  orc.keyEls.forEach((el,m)=>{
+    el.classList.remove('o-root','o-tone','o-bass');
+    if(orc.activeRoot===m) el.classList.add('o-root');
+    else if(orc.bassNote===m) el.classList.add('o-bass');
+    else if(orc.sounding.includes(m)) el.classList.add('o-tone');
+  });
+  const chEl=document.getElementById('orcChordLbl');
+  const mtEl=document.getElementById('orcMetaLbl');
+  if(chEl) chEl.textContent=orchidChordName(orc.activeRoot ?? ((synthOctave+1)*12));
+  if(mtEl) mtEl.textContent=ORCHID_VOICINGS[orc.voicing]+' · '+ORCHID_MODES[orc.mode];
+}
+function orchidReleaseAll(){
+  orc.timers.forEach(t=>clearTimeout(t)); orc.timers=[];
+  if(orc.seqTimer){ clearInterval(orc.seqTimer); orc.seqTimer=null; }
+  const offs=[...orc.sounding];
+  if(orc.bassNote!==null && !offs.includes(orc.bassNote)) offs.push(orc.bassNote);
+  if(orc.arpLast!==null && !offs.includes(orc.arpLast)) offs.push(orc.arpLast);
+  orc.sounding=[]; orc.bassNote=null; orc.arpLast=null; orc.activeRoot=null;
+  if(offs.length) sendBatch(offs,[]);
+  orchidRefreshHighlights();
+}
+function orchidTrigger(root){
+  orc.timers.forEach(t=>clearTimeout(t)); orc.timers=[];
+  if(orc.seqTimer){ clearInterval(orc.seqTimer); orc.seqTimer=null; }
+  const offs=[...orc.sounding];
+  if(orc.bassNote!==null && !offs.includes(orc.bassNote)) offs.push(orc.bassNote);
+  if(orc.arpLast!==null && !offs.includes(orc.arpLast)) offs.push(orc.arpLast);
+  orc.sounding=[]; orc.bassNote=null; orc.arpLast=null;
+  orc.activeRoot=root;
+  const notes=orchidBuildNotes(root);
+  const ons=[];
+  if(orc.bassOn){ orc.bassNote=orchidBassMidi(root); ons.push(orc.bassNote); }
+  const mode=orc.mode;
+  const bpm=Math.max(40,Math.min(260,state?.bpm||120));
+  if(mode===0){ // CHORD
+    notes.forEach(n=>{ orc.sounding.push(n); ons.push(n); });
+    sendBatch(offs,ons);
+  } else if(mode===1){ // STRUM
+    const stepMs=10+orc.amount*75;
+    if(notes.length){ orc.sounding.push(notes[0]); ons.push(notes[0]); }
+    sendBatch(offs,ons);
+    notes.slice(1).forEach((n,idx)=>{
+      orc.timers.push(setTimeout(()=>{ orc.sounding.push(n); send('note_on',{t:selTrack,v:n}); orchidRefreshHighlights(); }, (idx+1)*stepMs));
+    });
+  } else if(mode===2){ // SLOP
+    const maxMs=8+orc.amount*50;
+    if(notes.length){ orc.sounding.push(notes[0]); ons.push(notes[0]); }
+    sendBatch(offs,ons);
+    notes.slice(1).forEach(n=>{
+      orc.timers.push(setTimeout(()=>{ orc.sounding.push(n); send('note_on',{t:selTrack,v:n}); orchidRefreshHighlights(); }, Math.random()*maxMs));
+    });
+  } else if(mode===4){ // HARP
+    const harp=[...notes,...notes.map(n=>n+12).filter(n=>n<=104)];
+    const stepMs=18+(1-orc.amount)*55;
+    if(harp.length){ orc.sounding.push(harp[0]); ons.push(harp[0]); }
+    sendBatch(offs,ons);
+    harp.slice(1).forEach((n,idx)=>{
+      orc.timers.push(setTimeout(()=>{ orc.sounding.push(n); send('note_on',{t:selTrack,v:n}); orchidRefreshHighlights(); }, (idx+1)*stepMs));
+    });
+  } else if(mode===3){ // ARP
+    sendBatch(offs,ons);
+    orc.seqStep=0;
+    const stepMs=Math.max(45,(60000/bpm)*ORCHID_DIVS[orc.divIdx][1]);
+    const tick=()=>{
+      if(orc.activeRoot===null) return;
+      const cur=orchidBuildNotes(orc.activeRoot); if(!cur.length) return;
+      const len=cur.length;
+      let idx=0;
+      if(orc.arpDir===0) idx=orc.seqStep%len;
+      else if(orc.arpDir===1) idx=(len-1)-(orc.seqStep%len);
+      else if(orc.arpDir===2){ const cyc=Math.max(1,(len-1)*2); const pos=orc.seqStep%cyc; idx=pos<len?pos:cyc-pos; }
+      else idx=Math.floor(Math.random()*len);
+      const n=cur[idx];
+      const boff=orc.arpLast!==null?[orc.arpLast]:[];
+      orc.arpLast=n; orc.sounding=[n];
+      sendBatch(boff,[n]);
+      orc.seqStep++;
+      orchidRefreshHighlights();
+    };
+    tick();
+    orc.seqTimer=setInterval(tick,stepMs);
+  } else if(mode===5){ // PAT
+    sendBatch(offs,ons);
+    orc.seqStep=0;
+    const stepMs=Math.max(45,(60000/bpm)*0.25);
+    const tick=()=>{
+      if(orc.activeRoot===null) return;
+      const pat=ORCHID_PATS[orc.patIdx][1];
+      if(pat[orc.seqStep%16]){
+        const cur=orchidBuildNotes(orc.activeRoot);
+        const boff=[...orc.sounding];
+        orc.sounding=[...cur];
+        sendBatch(boff,cur);
+        orchidRefreshHighlights();
+        const gate=Math.max(30,(0.35+orc.amount*0.52)*stepMs);
+        orc.timers.push(setTimeout(()=>{
+          if(orc.sounding.length){ const o=[...orc.sounding]; orc.sounding=[]; sendBatch(o,[]); orchidRefreshHighlights(); }
+        },gate));
+      }
+      orc.seqStep=(orc.seqStep+1)%16;
+    };
+    tick();
+    orc.seqTimer=setInterval(tick,stepMs);
+  }
+  orchidRefreshHighlights();
+}
+function orchidRetriggerIfActive(){
+  if(orc.activeRoot!==null) orchidTrigger(orc.activeRoot);
+  else orchidRefreshHighlights();
+}
 const activePointers=new Map();
 const meterDisp={ml:0,mr:0,tl:Array(12).fill(0),tr:Array(12).fill(0)};
 const meterTarget={ml:0,mr:0,tl:Array(12).fill(0),tr:Array(12).fill(0)};
@@ -1609,6 +1893,7 @@ function setTab(t){
     const inst=state.tracks.find(tr=>tr.role==='INST');
     if(inst && state.tracks[selTrack]?.role!=='INST') selTrack=inst.i;
   }
+  if(t!=='synth') orchidReleaseAll();
   send('synth_focus',{t:selTrack,v:t==='synth'?1:0});
   renderAll(true);
 }
@@ -2072,7 +2357,7 @@ function openSynthInstrumentModal(){
   const mr=document.getElementById('modalRoot');
   mr.classList.remove('hidden');
   mr.innerHTML=`<div class="modal-card" style="width:82vw;">
-    <div class="modal-hdr"><span>INSTRUMENTS (9 SYNTHS)</span><button class="btn" onclick="closeModal()">CLOSE</button></div>
+    <div class="modal-hdr"><span>INSTRUMENTS (${catalog.synths.length} SYNTHS)</span><button class="btn" onclick="closeModal()">CLOSE</button></div>
     <div id="synInstGrid" class="pick-grid"></div>
   </div>`;
   const g=document.getElementById('synInstGrid');
@@ -2080,7 +2365,7 @@ function openSynthInstrumentModal(){
     const b=document.createElement('button');
     b.className='pick-item'+(tr.syn.eng===sy.i?' sel':'');
     b.innerHTML=`<div style="font-size:8px;color:var(--cyan);">${sy.c}</div><div style="font-size:11px;font-weight:700;">${sy.n}</div>`;
-    b.onclick=()=>{ send('synth_set_eng',{t:selTrack,v:sy.i}); builtSynthMode=''; closeModal(); };
+    b.onclick=()=>{ orchidReleaseAll(); send('synth_set_eng',{t:selTrack,v:sy.i}); builtSynthMode=''; closeModal(); };
     g.appendChild(b);
   });
 }
@@ -2104,10 +2389,12 @@ function openSynthPresetModal(){
   });
 }
 
-// === LIVE SYNTHS (ROCK-SOLID TOUCH + FIXED OMNICHORD C4-B4 LATCH!) ===
+// === LIVE SYNTHS (OMNICHORD + OP-1 + PIANO + ORCHID HARDWARE MODE) ===
 function renderSynth(){
   const tr=state.tracks[selTrack]||state.tracks[0]; if(!tr || !tr.syn) return;
   const sy=tr.syn;
+  const supportsOrchid=!sy.strum && !sy.op1;
+  const orchidActive=supportsOrchid && orc.on;
   const top=document.getElementById('synthTop');
   if(top.dataset.t!==String(selTrack)){
     top.dataset.t=String(selTrack);
@@ -2116,6 +2403,8 @@ function renderSynth(){
       <button class="btn" onclick="send('synth_preset',{t:selTrack,v:-1})">&lt;</button>
       <button id="synPreB" class="btn" style="color:var(--amber);" onclick="openSynthPresetModal()"></button>
       <button class="btn" onclick="send('synth_preset',{t:selTrack,v:1})">&gt;</button>
+      <button id="synOrcB" class="btn" onclick="toggleRemoteOrchid()">ORCHID</button>
+      <button id="synMonoB" class="btn hidden" onclick="send('synth_param',{t:selTrack,p:'mono'})">POLY</button>
       <button class="btn" onclick="synthOctave=Math.max(2,synthOctave-1);builtSynthMode='';renderSynth();">OCT-</button>
       <span id="synOctL" style="font-size:10px;color:var(--muted);">C4</span>
       <button class="btn" onclick="synthOctave=Math.min(6,synthOctave+1);builtSynthMode='';renderSynth();">OCT+</button>
@@ -2132,13 +2421,25 @@ function renderSynth(){
   document.getElementById('synEngB').textContent=sy.ename+' ▾';
   document.getElementById('synPreB').textContent=sy.pname+' ▾';
   document.getElementById('synOctL').textContent='C'+synthOctave;
+  const ob=document.getElementById('synOrcB');
+  if(ob){
+    ob.classList.toggle('hidden',!supportsOrchid);
+    ob.className='btn'+(supportsOrchid?'':' hidden')+(orchidActive?' on-orange':'');
+  }
+  const mb=document.getElementById('synMonoB');
+  if(mb){
+    mb.classList.toggle('hidden',!sy.has_mod);
+    mb.textContent=sy.mono?'MONO':'POLY';
+    mb.className='btn'+(sy.has_mod?'':' hidden')+(sy.mono?' on-amber':'');
+  }
   const sb=document.getElementById('synSusB');
   if(sb) sb.className='btn '+(sy.sus?'on-amber':'');
   if(draggingKey!=='sk_vol') setKnobVal(document.getElementById('sk_vol'),sy.vol,0,1.2,32);
   if(draggingKey!=='sk_col') setKnobVal(document.getElementById('sk_col'),sy.col,0,1.0,32);
 
-  const modeKey=(sy.strum?'omni':'piano')+':'+synthOctave;
+  const modeKey=(sy.strum?'omni':(orchidActive?'orchid':'piano'))+':'+synthOctave;
   if(modeKey!==builtSynthMode){
+    if(builtSynthMode.startsWith('orchid') && !modeKey.startsWith('orchid')) orchidReleaseAll();
     builtSynthMode=modeKey;
     const play=document.getElementById('synthPlay');
     play.innerHTML='';
@@ -2207,6 +2508,79 @@ function renderSynth(){
       const endS=e=>{ strumPtrs.delete(e.pointerId); };
       sp.addEventListener('pointerup',endS); sp.addEventListener('pointercancel',endS);
       play.appendChild(left); play.appendChild(sp);
+    } else if(orchidActive){
+      // === FULL ORCHID HARDWARE TOUCH CONSOLE + 13-KEY PIANO ===
+      const left=document.createElement('div');
+      left.className='orc-left';
+      left.innerHTML=`
+        <div class="orc-oled">
+          <div>
+            <div id="orcChordLbl" class="orc-chord">${orchidChordName((synthOctave+1)*12)}</div>
+            <div id="orcMetaLbl" class="orc-meta">${ORCHID_VOICINGS[orc.voicing]} · ${ORCHID_MODES[orc.mode]}</div>
+          </div>
+          <div style="display:flex;gap:4px;">
+            <button id="orcBassB" class="btn ${orc.bassOn?'on-amber':''}" style="min-height:28px;padding:4px 8px;" onclick="orcToggleBass()">BASS</button>
+            <button id="orcHoldB" class="btn ${orc.hold?'on-mint':''}" style="min-height:28px;padding:4px 8px;" onclick="orcToggleHold()">HOLD</button>
+          </div>
+        </div>
+        <div id="orcGrid" class="orc-grid"></div>
+        <div class="orc-row">
+          <button class="btn" onclick="orcStepVoicing(-1)">&lt; VOICE</button>
+          <button class="btn" onclick="orcStepVoicing(1)">VOICE &gt;</button>
+          <button class="btn" onclick="orcClearExt()">CLR EXT</button>
+        </div>
+        <div id="orcModes" class="orc-modes"></div>
+        <div id="orcSub" class="orc-sub"></div>`;
+      play.appendChild(left);
+      renderOrchidControls();
+
+      // Right: Authentic 13-key Orchid Piano (C..C+1)
+      const piano=document.createElement('div');
+      piano.className='piano orchid-kb';
+      const baseMidi=(synthOctave+1)*12;
+      const whiteSemi=[0,2,4,5,7,9,11,12];
+      const blackDefs=[[1,0.68],[3,1.72],[6,3.68],[8,4.70],[10,5.74]];
+      orc.keyEls=new Map();
+      whiteSemi.forEach(semi=>{
+        const m=baseMidi+semi;
+        const k=document.createElement('div');
+        k.className='wkey'; k.dataset.m=m;
+        k.textContent=NOTES[semi%12]+(synthOctave+Math.floor(semi/12));
+        piano.appendChild(k); orc.keyEls.set(m,k);
+      });
+      blackDefs.forEach(([semi,pos])=>{
+        const m=baseMidi+semi;
+        const k=document.createElement('div');
+        k.className='bkey'; k.dataset.m=m;
+        k.style.left=(pos/8*100).toFixed(2)+'%';
+        piano.appendChild(k); orc.keyEls.set(m,k);
+      });
+      const noteAt=(x,y)=>{
+        const el=document.elementFromPoint(x,y)?.closest('[data-m]');
+        return el?parseInt(el.dataset.m,10):null;
+      };
+      const orcPtrs=new Map();
+      const setPtr=(pid,m)=>{
+        if(m===null){
+          orcPtrs.delete(pid);
+          if(orcPtrs.size===0){
+            if(!orc.hold) orchidReleaseAll();
+          } else {
+            const last=[...orcPtrs.values()].pop();
+            if(last!==orc.activeRoot) orchidTrigger(last);
+          }
+          return;
+        }
+        if(orcPtrs.get(pid)===m) return;
+        orcPtrs.set(pid,m);
+        if(orc.activeRoot!==m) orchidTrigger(m);
+      };
+      piano.addEventListener('pointerdown',e=>{ e.preventDefault(); try{piano.setPointerCapture(e.pointerId);}catch(_){} setPtr(e.pointerId,noteAt(e.clientX,e.clientY)); });
+      piano.addEventListener('pointermove',e=>{ if(orcPtrs.has(e.pointerId)){ const m=noteAt(e.clientX,e.clientY); if(m!==null) setPtr(e.pointerId,m); } });
+      const up=e=>{ setPtr(e.pointerId,null); };
+      piano.addEventListener('pointerup',up); piano.addEventListener('pointercancel',up);
+      play.appendChild(piano);
+      orchidRefreshHighlights();
     } else {
       const piano=document.createElement('div');
       piano.className='piano';
@@ -2253,6 +2627,77 @@ function renderSynth(){
       const up=e=>{ press(e.pointerId,null); };
       piano.addEventListener('pointerup',up); piano.addEventListener('pointercancel',up);
       play.appendChild(piano);
+    }
+  }
+}
+window.toggleRemoteOrchid=()=>{
+  if(orc.on) orchidReleaseAll();
+  orc.on=!orc.on;
+  builtSynthMode='';
+  renderSynth();
+};
+window.orcToggleBass=()=>{
+  orc.bassOn=!orc.bassOn;
+  const b=document.getElementById('orcBassB');
+  if(b) b.className='btn '+(orc.bassOn?'on-amber':'');
+  orchidRetriggerIfActive();
+};
+window.orcToggleHold=()=>{
+  orc.hold=!orc.hold;
+  const b=document.getElementById('orcHoldB');
+  if(b) b.className='btn '+(orc.hold?'on-mint':'');
+  if(!orc.hold) orchidReleaseAll();
+};
+window.orcStepVoicing=d=>{
+  orc.voicing=(orc.voicing+d+9)%9;
+  orchidRetriggerIfActive();
+};
+window.orcClearExt=()=>{
+  orc.ext=[false,false,false,false];
+  renderOrchidControls();
+  orchidRetriggerIfActive();
+};
+function renderOrchidControls(){
+  const g=document.getElementById('orcGrid');
+  if(g){
+    g.innerHTML='';
+    ['DIM','MIN','MAJ','SUS'].forEach((lbl,idx)=>{
+      const b=document.createElement('button');
+      b.className='obtn'+(orc.base===idx?' type-on':'');
+      b.textContent=lbl;
+      b.addEventListener('pointerdown',e=>{ e.preventDefault(); orc.base=idx; renderOrchidControls(); orchidRetriggerIfActive(); });
+      g.appendChild(b);
+    });
+    ['6','m7','M7','9'].forEach((lbl,idx)=>{
+      const b=document.createElement('button');
+      b.className='obtn'+(orc.ext[idx]?' ext-on':'');
+      b.textContent=lbl;
+      b.addEventListener('pointerdown',e=>{ e.preventDefault(); orc.ext[idx]=!orc.ext[idx]; renderOrchidControls(); orchidRetriggerIfActive(); });
+      g.appendChild(b);
+    });
+  }
+  const ms=document.getElementById('orcModes');
+  if(ms){
+    ms.innerHTML='';
+    ORCHID_MODES.forEach((m,idx)=>{
+      const b=document.createElement('button');
+      b.className='btn'+(orc.mode===idx?' on-mint':'');
+      b.textContent=m;
+      b.onclick=()=>{ orc.mode=idx; renderOrchidControls(); orchidRetriggerIfActive(); };
+      ms.appendChild(b);
+    });
+  }
+  const sub=document.getElementById('orcSub');
+  if(sub){
+    if(orc.mode===0){
+      sub.innerHTML='<span style="font-size:9px;color:var(--muted);letter-spacing:0.4px;">HOLD CHORD MATRIX + PLAY 13-KEY PIANO</span>';
+    } else if(orc.mode===1||orc.mode===2||orc.mode===4){
+      const lbl=orc.mode===1?'STRUM':orc.mode===2?'SLOP':'SPEED';
+      sub.innerHTML=`<span style="font-size:9px;font-weight:700;color:var(--mint);">${lbl}</span><input class="orc-range" type="range" min="0" max="100" value="${Math.round(orc.amount*100)}" oninput="orc.amount=this.value/100;document.getElementById('orcAmtV').textContent=this.value+'%';"><span id="orcAmtV" style="font-size:9px;width:30px;text-align:right;">${Math.round(orc.amount*100)}%</span>`;
+    } else if(orc.mode===3){
+      sub.innerHTML=`<button class="btn on-cyan" style="min-height:24px;padding:3px 8px;font-size:9px;" onclick="orc.arpDir=(orc.arpDir+1)%4;renderOrchidControls();">${ORCHID_ARP_DIRS[orc.arpDir]}</button><button class="btn on-amber" style="min-height:24px;padding:3px 8px;font-size:9px;" onclick="orc.divIdx=(orc.divIdx+1)%4;renderOrchidControls();orchidRetriggerIfActive();">${ORCHID_DIVS[orc.divIdx][0]}</button><span style="font-size:9px;color:var(--muted);margin-left:auto;">${Math.round(state?.bpm||120)} BPM</span>`;
+    } else {
+      sub.innerHTML=`<button class="btn on-violet" style="min-height:24px;padding:3px 8px;font-size:9px;" onclick="orc.patIdx=(orc.patIdx+1)%4;renderOrchidControls();">${ORCHID_PATS[orc.patIdx][0]}</button><span style="font-size:8.5px;color:var(--muted);">GATE</span><input class="orc-range" type="range" min="0" max="100" value="${Math.round(orc.amount*100)}" oninput="orc.amount=this.value/100;">`;
     }
   }
 }

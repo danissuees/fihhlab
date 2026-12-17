@@ -1843,7 +1843,7 @@ impl FihhlabApp {
                                             let base_len = clip.cycle_len().max(1);
                                             let orig_total = base_len * orig_reps.max(1);
                                             let desired = (orig_total as isize + delta_s).max(base_len as isize) as usize;
-                                            let new_reps = ((desired as f32 / base_len as f32).round() as usize).clamp(1, 64);
+                                            let new_reps = ((desired as f32 / base_len as f32).round() as usize).clamp(1, 4096);
                                             if new_reps != clip.repeats {
                                                 let _ = self.cmd_tx.push(TransportCmd::SetAudioClipRepeats { id: aid, repeats: new_reps });
                                             }
@@ -1854,7 +1854,7 @@ impl FihhlabApp {
                                             let base_b = mclip.length_bars.max(1);
                                             let orig_total_b = base_b * orig_reps.max(1);
                                             let desired_b = (orig_total_b as isize + delta_b).max(base_b as isize) as usize;
-                                            let new_reps = ((desired_b as f32 / base_b as f32).round() as usize).clamp(1, 32);
+                                            let new_reps = ((desired_b as f32 / base_b as f32).round() as usize).clamp(1, 4096);
                                             if new_reps != mclip.repeats.max(1) {
                                                 let _ = self.cmd_tx.push(TransportCmd::SetMidiClipRepeats { id: mid, repeats: new_reps });
                                             }
@@ -1862,7 +1862,7 @@ impl FihhlabApp {
                                     }
                                     for &(didx, orig_len) in d_orig {
                                         if let Some(dclip) = drum_clips_snapshot.get(didx) {
-                                            let new_len = (orig_len as isize + delta_b).clamp(1, 64) as usize;
+                                            let new_len = (orig_len as isize + delta_b).clamp(1, 4096) as usize;
                                             if new_len != dclip.length_bars {
                                                 let _ = self.cmd_tx.push(TransportCmd::ResizeDrumClip { index: didx, new_length_bars: new_len });
                                             }
@@ -1931,7 +1931,7 @@ impl FihhlabApp {
                                         let pointer_bar = (x_to_sample(pos.x) / samples_per_bar).round() as usize;
                                         let base_b = mclip.length_bars.max(1);
                                         let desired_total = pointer_bar.saturating_sub(mclip.start_bar).max(base_b);
-                                        let desired_reps = ((desired_total as f32 / base_b as f32).round() as usize).clamp(1, 32);
+                                        let desired_reps = ((desired_total as f32 / base_b as f32).round() as usize).clamp(1, 4096);
                                         if desired_reps != mclip.repeats.max(1) {
                                             let _ = self.cmd_tx.push(TransportCmd::SetMidiClipRepeats {
                                                 id: m_id,
@@ -1946,7 +1946,7 @@ impl FihhlabApp {
                                         let pointer_bar = (x_to_sample(pos.x) / samples_per_bar).round() as usize;
                                         let reps = mclip.repeats.max(1);
                                         let desired_total = pointer_bar.saturating_sub(mclip.start_bar).max(reps);
-                                        let desired_len = (desired_total / reps).clamp(1, 64);
+                                        let desired_len = (desired_total / reps).clamp(1, 256);
                                         if desired_len != mclip.length_bars {
                                             let _ = self.cmd_tx.push(TransportCmd::ResizeMidiClip {
                                                 id: m_id,
@@ -2061,7 +2061,7 @@ impl FihhlabApp {
                                             pointer_sample.saturating_sub(clip.timeline_start).max(base_len);
                                         let new_repeats = ((desired_total as f32 / base_len as f32).round()
                                             as usize)
-                                            .clamp(1, 64);
+                                            .clamp(1, 4096);
                                         if new_repeats != clip.repeats {
                                             let _ = self.cmd_tx.push(TransportCmd::SetAudioClipRepeats {
                                                 id: clip.id,
@@ -2593,6 +2593,62 @@ impl FihhlabApp {
                                             }
                                         }
                                     });
+                                if cur_p == TrackAutoParam::VstParam {
+                                    let cur_slot = self.telemetry.track_auto[t].vst_slot as usize;
+                                    let cur_pidx = self.telemetry.track_auto[t].vst_param_idx as usize;
+                                    let mut target_lbl = "NO VST".to_string();
+                                    let mut has_any_vst_param = false;
+                                    for s in 0..crate::vst_host::MAX_VST_SLOTS {
+                                        if let Some(ref info) = self.track_vst_ui[t][s] {
+                                            if !info.params.is_empty() {
+                                                has_any_vst_param = true;
+                                            }
+                                            if s == cur_slot {
+                                                if let Some(pm) = info.params.get(cur_pidx) {
+                                                    let short_p: String = pm.name.chars().take(12).collect();
+                                                    target_lbl = format!("S{}: {}", s + 1, short_p);
+                                                }
+                                            }
+                                        }
+                                    }
+                                    if has_any_vst_param && target_lbl == "NO VST" {
+                                        target_lbl = "PICK PARAM".to_string();
+                                    }
+                                    egui::ComboBox::from_id_salt(("track_auto_vst_param", t))
+                                        .selected_text(
+                                            egui::RichText::new(&target_lbl)
+                                                .monospace()
+                                                .size(9.0)
+                                                .color(TE_CYAN),
+                                        )
+                                        .width(header_w - 26.0)
+                                        .show_ui(ui, |ui| {
+                                            if !has_any_vst_param {
+                                                ui.label(
+                                                    egui::RichText::new("Load a VST in RACK")
+                                                        .monospace()
+                                                        .size(9.0)
+                                                        .color(th.text_muted),
+                                                );
+                                            }
+                                            for s in 0..crate::vst_host::MAX_VST_SLOTS {
+                                                if let Some(ref info) = self.track_vst_ui[t][s] {
+                                                    let short_v: String = info.name.chars().take(12).collect();
+                                                    for (pi, pm) in info.params.iter().enumerate() {
+                                                        let selected = s == cur_slot && pi == cur_pidx;
+                                                        let lbl = format!("S{} {} · {}", s + 1, short_v, pm.name);
+                                                        if ui.selectable_label(selected, lbl).clicked() {
+                                                            let _ = self.cmd_tx.push(TransportCmd::SetTrackAutoVstTarget {
+                                                                track: t,
+                                                                slot: s,
+                                                                param_idx: pi,
+                                                            });
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        });
+                                }
                             } else {
                                 ui.horizontal(|ui| {
                                     let r_btn = egui::Button::new(

@@ -666,7 +666,12 @@ impl OmnichordSynth {
                 }
             }
 
-            let target_freq = midi_to_freq(v.midi);
+            let base_midi = if self.engine == SynthEngine::BassLab {
+                (v.midi - 12).max(21)
+            } else {
+                v.midi
+            };
+            let target_freq = midi_to_freq(base_midi);
             if self.glide > 0.01 && self.engine.uses_modulation() {
                 let glide_coeff = (0.04 * (0.015f32).powf(self.glide.clamp(0.0, 1.0))).clamp(0.0002, 0.10);
                 v.current_freq += (target_freq - v.current_freq) * glide_coeff;
@@ -687,6 +692,8 @@ impl OmnichordSynth {
                 SynthSound::HonkyTonk => 1.0065 + detune * 0.0085,
                 SynthSound::Juno106 | SynthSound::Prophet5 | SynthSound::ObXa => 1.002 + detune * 0.0095,
                 SynthSound::Minimoog | SynthSound::Op1Cluster => 1.0035 + detune * 0.014,
+                SynthSound::BassReese => 1.0055 + detune * 0.018,
+                SynthSound::BassWobble => 1.004 + detune * 0.012,
                 SynthSound::HammondB3 => 1.0 + lfo_sin * (0.001 + detune * 0.0035),
                 SynthSound::PipeOrgan => 1.0012 + detune * 0.0030,
                 SynthSound::CumbiaAccordionReed => 1.0055 + detune * 0.0065,
@@ -1101,6 +1108,122 @@ impl OmnichordSynth {
                     let raw = (s1 + s2) * 0.56;
                     let filt = svf_lowpass(raw, (0.14 + color * 0.42).clamp(0.05, 0.76), 0.16, &mut v.lp_state, &mut v.bp_state, freq, sr);
                     fast_tanh(filt * 1.02) * 0.70
+                }
+                SynthSound::Bass808 => {
+                    // Authentic 808 sub: punchy pitch drop + pure sub + warm harmonic saturation
+                    let pitch_drop = (-v.time_sec * 42.0).exp();
+                    let click_env = (-v.time_sec * 160.0).exp();
+                    let p808 = (pa + pitch_drop * 0.52).rem_euclid(1.0);
+                    let sub_sin = (p808 * TAU).sin();
+                    let harm2 = (p808 * 2.0 * TAU).sin() * (0.08 + color * 0.24) * nyquist_gain(freq, 2.0, sr);
+                    let harm3 = (p808 * 3.0 * TAU).sin() * (0.04 + self.drive * 0.20) * nyquist_gain(freq, 3.0, sr);
+                    let punch = (p808 * 4.0 * TAU).sin() * click_env * 0.22;
+                    let driven = fast_tanh((sub_sin * 0.88 + harm2 + harm3 + punch) * (1.05 + self.drive * 2.1));
+                    let lp = svf_lowpass(driven, (0.14 + color * 0.44 + pitch_drop * 0.18).clamp(0.06, 0.80), 0.14, &mut v.lp_state, &mut v.bp_state, freq, sr);
+                    (sub_sin * 0.32 + lp * 0.78) * 0.92
+                }
+                SynthSound::BassReese => {
+                    // Thick detuned dual-saw Reese with phasing movement + solid mono sub
+                    let s1 = blep_saw(pa, inc_a);
+                    let s2 = blep_saw(pb, inc_b);
+                    let s3 = blep_saw((pb + 0.33).rem_euclid(1.0), inc_b * 0.996);
+                    let sub = (pc * TAU).sin() * (0.38 + sub_lvl * 0.32);
+                    let raw = (s1 * 0.36 + s2 * 0.36 + s3 * 0.24) * 0.62;
+                    let cut = (0.08 + color * 0.34 + mod_amt * 0.16 * (0.5 + 0.5 * lfo_sin)).clamp(0.04, 0.76);
+                    let mut filt = svf_lowpass(raw, cut, (0.24 + reso * 0.52).clamp(0.1, 0.82), &mut v.lp_state, &mut v.bp_state, freq, sr);
+                    filt = svf_lowpass(filt, cut, reso * 0.35, &mut v.lp2_state, &mut v.bp2_state, freq, sr);
+                    fast_tanh((filt * 1.15 + sub * 0.55) * (1.0 + self.drive * 1.4)) * 0.82
+                }
+                SynthSound::BassFm => {
+                    // Iconic DX7 LatelyBass / House Donk: snappy 2:1 + 3:1 FM attack + solid sub body
+                    let fm_env = (-v.time_sec * (10.0 + (1.0 - color) * 8.0)).exp();
+                    let snap = (-v.time_sec * 38.0).exp();
+                    let aa2 = nyquist_gain(freq, 2.0, sr);
+                    let aa3 = nyquist_gain(freq, 3.0, sr);
+                    let idx2 = (0.35 + color * 1.55) * (0.20 + 0.80 * fm_env) * aa2;
+                    let idx3 = (0.15 + self.filter_env_amt * 1.1) * snap * aa3;
+                    let mod_sig = (pa * 2.0 * TAU).sin() * idx2 + (pa * 3.0 * TAU).sin() * idx3;
+                    let car = (pa * TAU + mod_sig).sin();
+                    let sub = (pc * TAU).sin() * (0.28 + sub_lvl * 0.24);
+                    let raw = car * 0.72 + sub * 0.42;
+                    let filt = svf_lowpass(raw, (0.18 + color * 0.50 + fm_env * 0.28).clamp(0.08, 0.88), 0.18, &mut v.lp_state, &mut v.bp_state, freq, sr);
+                    fast_tanh(filt * (1.05 + self.drive * 0.8)) * 0.84
+                }
+                SynthSound::BassPrecision => {
+                    // Electric P-Bass / Jazz / Picked Bass: warm fundamental + wood-string harmonics + finger/pick attack
+                    let pluck = (-v.time_sec * (7.0 + color * 6.0)).exp();
+                    let attack_snap = (-v.time_sec * 65.0).exp();
+                    let aa2 = nyquist_gain(freq, 2.0, sr);
+                    let aa3 = nyquist_gain(freq, 3.0, sr);
+                    let aa4 = nyquist_gain(freq, 4.0, sr);
+                    let fund = (pa * TAU).sin() * 0.62;
+                    let h2 = (pa * 2.0 * TAU).sin() * (0.28 + 0.16 * pluck) * aa2;
+                    let h3 = (pa * 3.0 * TAU).sin() * (0.10 + color * 0.22 * pluck) * aa3;
+                    let h4 = (pb * 4.0 * TAU).sin() * (color * 0.16 * pluck) * aa4;
+                    let pick_click = (blep_saw(pa, inc_a) * 0.28 + noise_sample * 0.18) * attack_snap * (0.25 + color * 0.75);
+                    let body = fund + h2 + h3 + h4 + pick_click;
+                    let cut = (0.10 + color * 0.36 + pluck * (0.18 + self.filter_env_amt * 0.32)).clamp(0.05, 0.86);
+                    let filt = svf_lowpass(body * 0.78, cut, 0.22, &mut v.lp_state, &mut v.bp_state, freq, sr);
+                    fast_tanh(filt * (1.12 + self.drive * 0.9)) * 0.88
+                }
+                SynthSound::BassSlap => {
+                    // Funk Slap & Pop Bass: percussive thumb thump + bright harmonic pop + tight scoop
+                    let thumb = (-v.time_sec * 48.0).exp();
+                    let pop = (-v.time_sec * 14.0).exp();
+                    let aa2 = nyquist_gain(freq, 2.0, sr);
+                    let aa3 = nyquist_gain(freq, 3.0, sr);
+                    let aa5 = nyquist_gain(freq, 5.0, sr);
+                    let fund = (pa * TAU).sin() * 0.56 + (pc * TAU).sin() * 0.24 * sub_lvl;
+                    let slap_harm = (pa * 2.0 * TAU).sin() * (0.24 + 0.26 * pop) * aa2
+                        + (pa * 3.0 * TAU).sin() * (0.20 * pop) * aa3
+                        + (pa * 5.0 * TAU).sin() * (0.24 * thumb * color) * aa5;
+                    let clack = (blep_pulse(pa, 0.22, inc_a) * 0.34 + noise_sample * 0.26) * thumb;
+                    let raw = (fund + slap_harm + clack) * 0.72;
+                    let cut = (0.14 + color * 0.42 + pop * 0.34 + thumb * 0.22).clamp(0.08, 0.92);
+                    let filt = svf_lowpass(raw, cut, (0.26 + reso * 0.36).clamp(0.12, 0.78), &mut v.lp_state, &mut v.bp_state, freq, sr);
+                    fast_tanh(filt * (1.18 + self.drive * 0.85)) * 0.86
+                }
+                SynthSound::BassUpright => {
+                    // Acoustic Upright / Contrabass: woody body bloom, soft finger thump, natural decay
+                    let wood_decay = (-v.time_sec * 3.4).exp();
+                    let finger = (-v.time_sec * 32.0).exp();
+                    let bloom = 1.0 - (-v.time_sec * 55.0).exp();
+                    let aa2 = nyquist_gain(freq, 2.0, sr);
+                    let aa3 = nyquist_gain(freq, 3.0, sr);
+                    let fund = (pa * TAU).sin() * 0.68 + (pb * TAU).sin() * 0.16;
+                    let wood = (pa * 2.0 * TAU).sin() * (0.22 * wood_decay + 0.06) * aa2
+                        + (pa * 3.0 * TAU).sin() * (0.12 * finger) * aa3;
+                    let thump = (pc * TAU).sin() * 0.22 * finger + noise_sample * 0.05 * finger;
+                    let raw = (fund + wood + thump) * bloom * (0.35 + 0.65 * wood_decay);
+                    let filt = svf_lowpass(raw, (0.10 + color * 0.26 + finger * 0.16).clamp(0.05, 0.62), 0.18, &mut v.lp_state, &mut v.bp_state, freq, sr);
+                    fast_tanh(filt * 1.08) * 0.94
+                }
+                SynthSound::BassMoogSub => {
+                    // Massive Moog Sub Phatty / Funk Rubber: saw + square sub + snappy 24dB ladder filter envelope
+                    let snap = (-v.time_sec * (9.0 + (1.0 - color) * 8.0)).exp();
+                    let osc1 = match self.osc_wave {
+                        SynthWave::Pulse => blep_pulse(pa, 0.42, inc_a),
+                        _ => blep_saw(pa, inc_a),
+                    };
+                    let osc2 = blep_saw(pb, inc_b);
+                    let sub = blep_pulse(pc, 0.5, inc_c) * (0.45 + sub_lvl * 0.40);
+                    let raw = (osc1 * 0.44 + osc2 * 0.36 + sub) * 0.56;
+                    let cut = (0.07 + color * 0.28 + snap * (0.26 + self.filter_env_amt * 0.42)).clamp(0.04, 0.86);
+                    let mut filt = svf_lowpass(raw, cut, (0.22 + reso * 0.58).clamp(0.10, 0.84), &mut v.lp_state, &mut v.bp_state, freq, sr);
+                    filt = svf_lowpass(filt, cut, reso * 0.40, &mut v.lp2_state, &mut v.bp2_state, freq, sr);
+                    fast_tanh(filt * (1.15 + self.drive * 1.25)) * 0.86
+                }
+                SynthSound::BassWobble => {
+                    // Dubstep / Future Bass LFO Wobble: resonant sweeping lowpass + aggressive harmonic grit
+                    let s1 = blep_saw(pa, inc_a);
+                    let s2 = blep_pulse(pb, 0.32, inc_b);
+                    let sub = (pc * TAU).sin() * (0.42 + sub_lvl * 0.30);
+                    let lfo_wob = 0.5 + 0.5 * lfo_sin;
+                    let cut = (0.06 + color * 0.20 + lfo_wob * (0.24 + mod_amt * 0.46)).clamp(0.04, 0.88);
+                    let raw = fast_tanh((s1 * 0.50 + s2 * 0.42) * (1.2 + self.drive * 1.8)) * 0.62;
+                    let mut filt = svf_lowpass(raw, cut, (0.42 + reso * 0.44).clamp(0.20, 0.86), &mut v.lp_state, &mut v.bp_state, freq, sr);
+                    filt = svf_lowpass(filt, cut, reso * 0.35, &mut v.lp2_state, &mut v.bp2_state, freq, sr);
+                    fast_tanh((filt * 1.1 + sub * 0.60) * 1.15) * 0.84
                 }
                 SynthSound::Omnichord
                 | SynthSound::OmniOrgan

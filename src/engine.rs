@@ -348,7 +348,7 @@ impl FihhlabEngine {
         skip_drum_idx: Option<usize>,
         skip_midi_id: Option<usize>,
     ) -> usize {
-        let mut allowed_len = desired_len.clamp(1, 64);
+        let mut allowed_len = desired_len.clamp(1, 4096);
         for (idx, c) in self.drum_clips.iter().enumerate() {
             if skip_drum_idx == Some(idx) || c.track != track {
                 continue;
@@ -697,6 +697,9 @@ impl FihhlabEngine {
         if let Some(gr) = eval_automation_lane(&auto.grain, sample) {
             tape.grain = MasterAutoParam::Grain.norm_to_real(gr);
             tape.enabled = true;
+        }
+        if let Some(gn) = eval_automation_lane(&auto.gain, sample) {
+            tape.gain = MasterAutoParam::Gain.norm_to_real(gn);
         }
     }
 
@@ -1472,6 +1475,43 @@ impl FihhlabEngine {
                 .map_err(|e| e.to_string())?;
         }
 
+        // Append EXT1 chunk: master gain, metronome/count-in/overdub, drum bank presets & FX preset indices
+        w.write_all(b"EXT1").map_err(|e| e.to_string())?;
+        w.write_all(&self.master_tape.gain.to_le_bytes()).map_err(|e| e.to_string())?;
+        w.write_all(&self.metro_volume.to_le_bytes()).map_err(|e| e.to_string())?;
+        w.write_all(&[
+            self.metro_sound,
+            self.count_in_bars,
+            self.overdub_mode as u8,
+            self.active_track as u8,
+            DRUM_BANKS as u8,
+        ])
+        .map_err(|e| e.to_string())?;
+        for s in 0..DRUM_BANKS {
+            w.write_all(&[self.drum_slot_presets[s] as u8]).map_err(|e| e.to_string())?;
+        }
+        w.write_all(&[self.track_count as u8]).map_err(|e| e.to_string())?;
+        for t in 0..self.track_count {
+            let fx = self.track_dsps[t].settings;
+            w.write_all(&[
+                fx.delay_preset as u8,
+                fx.reverb_preset as u8,
+                fx.chorus_preset as u8,
+                fx.chip_preset as u8,
+            ])
+            .map_err(|e| e.to_string())?;
+        }
+
+        // Append AUT2 chunk: Master Tape Volume automation + per-track VST parameter automation
+        w.write_all(b"AUT2").map_err(|e| e.to_string())?;
+        Self::write_auto_lane(&mut w, &self.master_auto.gain)?;
+        w.write_all(&[self.track_count as u8]).map_err(|e| e.to_string())?;
+        for t in 0..self.track_count {
+            w.write_all(&[self.track_auto[t].vst_slot]).map_err(|e| e.to_string())?;
+            w.write_all(&self.track_auto[t].vst_param_idx.to_le_bytes()).map_err(|e| e.to_string())?;
+            Self::write_auto_lane(&mut w, &self.track_auto[t].vst_param)?;
+        }
+
         w.flush().map_err(|e| e.to_string())?;
         if let Ok(inner_file) = w.into_inner() {
             let _ = inner_file.sync_all();
@@ -1950,7 +1990,7 @@ impl FihhlabEngine {
                         let track = (read_u64(&mut r).unwrap_or(0) as usize).min(MAX_TRACKS - 1);
                         let pattern_slot = read_u64(&mut r).unwrap_or(0) as usize;
                         let start_bar = read_u64(&mut r).unwrap_or(0) as usize;
-                        let length_bars = (read_u64(&mut r).unwrap_or(2) as usize).clamp(1, 64);
+                        let length_bars = (read_u64(&mut r).unwrap_or(2) as usize).clamp(1, 256);
                         self.next_midi_clip_id = self.next_midi_clip_id.max(id + 1);
                         let (name, notes) = legacy_pats
                             .get(pattern_slot)
@@ -1974,9 +2014,9 @@ impl FihhlabEngine {
                             .unwrap_or_else(|| format!("MIDI {:02}", id + 1));
                         let track = (read_u64(&mut r).unwrap_or(0) as usize).min(MAX_TRACKS - 1);
                         let start_bar = read_u64(&mut r).unwrap_or(0) as usize;
-                        let length_bars = (read_u64(&mut r).unwrap_or(4) as usize).clamp(1, 64);
+                        let length_bars = (read_u64(&mut r).unwrap_or(4) as usize).clamp(1, 256);
                         let repeats = if has_repeats {
-                            (read_u64(&mut r).unwrap_or(1) as usize).clamp(1, 32)
+                            (read_u64(&mut r).unwrap_or(1) as usize).clamp(1, 4096)
                         } else {
                             1
                         };
@@ -2060,6 +2100,64 @@ impl FihhlabEngine {
                             self.synth.params_bank[eng_idx] = self.track_synth_params[act_t];
                         }
                         self.synth.apply_params(self.track_synth_params[act_t]);
+                    }
+                }
+                b"EXT1" => {
+                    if let (Ok(mg), Ok(mv), Ok(ms), Ok(cb), Ok(od), Ok(at), Ok(db)) = (
+                        read_f32(&mut r),
+                        read_f32(&mut r),
+                        read_u8(&mut r),
+                        read_u8(&mut r),
+                        read_u8(&mut r),
+                        read_u8(&mut r),
+                        read_u8(&mut r),
+                    ) {
+                        self.master_tape.gain = mg.clamp(0.0, 2.0);
+                        self.metro_volume = mv.clamp(0.0, 2.0);
+                        self.metro_sound = ms.min(2);
+                        self.count_in_bars = cb.clamp(1, 2);
+                        self.overdub_mode = od != 0;
+                        self.active_track = (at as usize).min(self.track_count.saturating_sub(1));
+                        for s in 0..(db as usize) {
+                            let p_u8 = read_u8(&mut r).unwrap_or(0) as usize;
+                            if s < DRUM_BANKS {
+                                self.drum_slot_presets[s] = DrumPreset::ALL
+                                    .get(p_u8)
+                                    .copied()
+                                    .unwrap_or(DrumPreset::IndieRock);
+                            }
+                        }
+                        if let Ok(tc) = read_u8(&mut r) {
+                            for t in 0..(tc as usize) {
+                                let dp = read_u8(&mut r).unwrap_or(0) as usize;
+                                let rp = read_u8(&mut r).unwrap_or(0) as usize;
+                                let cp = read_u8(&mut r).unwrap_or(0) as usize;
+                                let bp = read_u8(&mut r).unwrap_or(0) as usize;
+                                if t < self.track_count {
+                                    self.track_dsps[t].settings.delay_preset = dp;
+                                    self.track_dsps[t].settings.reverb_preset = rp;
+                                    self.track_dsps[t].settings.chorus_preset = cp;
+                                    self.track_dsps[t].settings.chip_preset = bp;
+                                }
+                            }
+                        }
+                    }
+                }
+                b"AUT2" => {
+                    if let Ok(mg_lane) = Self::read_auto_lane(&mut r) {
+                        self.master_auto.gain = mg_lane;
+                    }
+                    if let Ok(tc) = read_u8(&mut r) {
+                        for t in 0..(tc as usize) {
+                            let vs = read_u8(&mut r).unwrap_or(0);
+                            let vp = read_u16(&mut r).unwrap_or(0);
+                            let lane = Self::read_auto_lane(&mut r).unwrap_or_default();
+                            if t < MAX_TRACKS {
+                                self.track_auto[t].vst_slot = vs.min((crate::vst_host::MAX_VST_SLOTS - 1) as u8);
+                                self.track_auto[t].vst_param_idx = vp;
+                                self.track_auto[t].vst_param = lane;
+                            }
+                        }
                     }
                 }
                 _ => break,
@@ -2813,6 +2911,13 @@ impl FihhlabEngine {
                     self.track_auto[track].lane_mut(param).clear();
                     self.dirty = true;
                 }
+                TransportCmd::SetTrackAutoVstTarget { track, slot, param_idx } if track < self.track_count => {
+                    if slot < crate::vst_host::MAX_VST_SLOTS {
+                        self.track_auto[track].vst_slot = slot as u8;
+                        self.track_auto[track].vst_param_idx = param_idx.min(u16::MAX as usize) as u16;
+                        self.dirty = true;
+                    }
+                }
                 TransportCmd::ToggleMasterAuto => {
                     self.push_undo_snapshot();
                     self.master_auto.enabled = !self.master_auto.enabled;
@@ -3123,7 +3228,7 @@ impl FihhlabEngine {
                 TransportCmd::AddDrumClip(mut clip) => {
                     if let Some(t) = self.resolve_midi_target_track(clip.track) {
                         clip.track = t;
-                        clip.length_bars = clip.length_bars.clamp(1, 64);
+                        clip.length_bars = clip.length_bars.clamp(1, 4096);
                         clip.start_bar = self.clamp_bar_clip_move_without_overlap(
                             t,
                             clip.start_bar,
@@ -3222,7 +3327,7 @@ impl FihhlabEngine {
                     if let Some(orig) = self.audio_clips.iter().find(|c| c.id == id).cloned() {
                         let base_len = orig.cycle_len();
                         let max_by_tape = (MAX_SAMPLES.saturating_sub(orig.timeline_start) / base_len).max(1);
-                        let mut allowed_repeats = repeats.clamp(1, 64).min(max_by_tape);
+                        let mut allowed_repeats = repeats.clamp(1, 4096).min(max_by_tape);
                         for other in &self.audio_clips {
                             if other.track == orig.track
                                 && other.id != orig.id
@@ -3622,7 +3727,7 @@ impl FihhlabEngine {
                 }
                 TransportCmd::CreateMidiClip { track, start_bar, length_bars } => {
                     if let Some(t) = self.resolve_midi_target_track(track) {
-                        let lb = length_bars.clamp(1, 64);
+                        let lb = length_bars.clamp(1, 4096);
                         let valid_bar = self.clamp_bar_clip_move_without_overlap(t, start_bar, lb, None, None);
                         let id = self.next_midi_clip_id;
                         self.next_midi_clip_id += 1;
@@ -3845,7 +3950,7 @@ impl FihhlabEngine {
                         let max_total = self.clamp_bar_clip_resize_without_overlap(
                             cur_track,
                             cur_start,
-                            new_length_bars.clamp(1, 64) * cur_reps,
+                            new_length_bars.clamp(1, 256) * cur_reps,
                             None,
                             Some(id),
                         );
@@ -3867,7 +3972,7 @@ impl FihhlabEngine {
                 }
                 TransportCmd::SetMidiClipRepeats { id, repeats } => {
                     if let Some((cur_track, cur_start, cur_len, cur_reps)) = self.midi_clips.iter().find(|c| c.id == id).map(|c| (c.track, c.start_bar, c.length_bars.max(1), c.repeats.max(1))) {
-                        let desired_reps = repeats.clamp(1, 32);
+                        let desired_reps = repeats.clamp(1, 4096);
                         let max_total = self.clamp_bar_clip_resize_without_overlap(
                             cur_track,
                             cur_start,
@@ -3875,7 +3980,7 @@ impl FihhlabEngine {
                             None,
                             Some(id),
                         );
-                        let allowed_reps = (max_total / cur_len).clamp(1, 32);
+                        let allowed_reps = (max_total / cur_len).clamp(1, 4096);
                         if cur_reps != allowed_reps {
                             if let Some(mc) = self.midi_clips.iter_mut().find(|c| c.id == id) {
                                 mc.repeats = allowed_reps;
@@ -4250,7 +4355,7 @@ impl FihhlabEngine {
                     if let Some(mc) = self.midi_clips.iter().find(|c| c.id == aud_id) {
                         let t = mc.track.min(self.track_count.saturating_sub(1));
                         let total_steps = mc.total_steps().max(1) as usize;
-                        let total_samples = (mc.length_bars.clamp(1, 64)) * spb_bar;
+                        let total_samples = (mc.length_bars.clamp(1, 256)) * spb_bar;
                         let clip_step = ((self.midi_audition_phase % total_samples) * total_steps) / total_samples;
                         ui_midi_audition_step = Some(clip_step);
                         if self.last_midi_audition_step != Some(clip_step) {
@@ -4404,8 +4509,9 @@ impl FihhlabEngine {
                         active_scope_sample += processed_t;
                     }
                     if track_has_vst[t] {
-                        self.vst_track_l[t][i] += processed_t * gl;
-                        self.vst_track_r[t][i] += processed_t * gr;
+                        // Feed unpanned stereo into VST chain; pan (incl. pan automation) is applied POST-VST!
+                        self.vst_track_l[t][i] += processed_t;
+                        self.vst_track_r[t][i] += processed_t;
                     } else {
                         mix_l += processed_t * gl;
                         mix_r += processed_t * gr;
@@ -4590,8 +4696,8 @@ impl FihhlabEngine {
                 || synth_sig.abs() > 0.0001;
             let mon_signal = if mon_active { live_wet * 0.707 } else { 0.0 };
             let (mon_direct_l, mon_direct_r) = if mon_active && track_has_vst[mon_track] {
-                self.vst_track_l[mon_track][i] += mon_signal;
-                self.vst_track_r[mon_track][i] += mon_signal;
+                self.vst_track_l[mon_track][i] += live_wet;
+                self.vst_track_r[mon_track][i] += live_wet;
                 (0.0, 0.0)
             } else {
                 (mon_signal, mon_signal)
@@ -4627,6 +4733,22 @@ impl FihhlabEngine {
                 if !track_has_vst[t] {
                     continue;
                 }
+                // Apply real-time VST parameter automation for this block
+                if self.is_playing && self.track_auto[t].enabled && !self.track_auto[t].vst_param.is_empty() {
+                    if let Some(val) = eval_automation_lane(&self.track_auto[t].vst_param, self.playhead) {
+                        let s_idx = (self.track_auto[t].vst_slot as usize).min(crate::vst_host::MAX_VST_SLOTS - 1);
+                        let p_idx = self.track_auto[t].vst_param_idx as usize;
+                        if let Some(vst) = self.track_vsts[t][s_idx].as_mut() {
+                            if vst.enabled && p_idx < vst.cached_params.len() {
+                                let clamped = val.clamp(0.0, 1.0);
+                                if (vst.cached_params[p_idx].value - clamped).abs() > 0.0005 {
+                                    vst.processor.set_param(p_idx, clamped);
+                                    vst.cached_params[p_idx].value = clamped;
+                                }
+                            }
+                        }
+                    }
+                }
                 for slot in &mut self.track_vsts[t] {
                     if let Some(vst) = slot.as_mut() {
                         if vst.enabled {
@@ -4637,11 +4759,13 @@ impl FihhlabEngine {
                         }
                     }
                 }
+                // Apply track pan (including automated pan) POST-VST so mono/stereo VSTs never re-center the track!
+                let (gl, gr) = (pan_gl[t], pan_gr[t]);
                 for i in 0..nframes {
-                    let vl = self.vst_track_l[t][i];
-                    let vr = self.vst_track_r[t][i];
-                    tr_peaks_l[t] = tr_peaks_l[t].max(vl.abs());
-                    tr_peaks_r[t] = tr_peaks_r[t].max(vr.abs());
+                    let vl = self.vst_track_l[t][i] * gl;
+                    let vr = self.vst_track_r[t][i] * gr;
+                    tr_peaks_l[t] = tr_peaks_l[t].max((vl * std::f32::consts::SQRT_2).abs());
+                    tr_peaks_r[t] = tr_peaks_r[t].max((vr * std::f32::consts::SQRT_2).abs());
                     tr_peaks[t] = tr_peaks[t].max(vl.abs().max(vr.abs()));
                     out_l[i] += vl;
                     out_r[i] += vr;

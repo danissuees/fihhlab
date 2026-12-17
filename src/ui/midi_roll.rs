@@ -422,7 +422,7 @@ impl FihhlabApp {
 
                 let clip_id = mc.id;
                 self.selected_midi_clip_id = Some(clip_id);
-                let clip_bars = mc.length_bars.clamp(1, 64);
+                let clip_bars = mc.length_bars.clamp(1, 256);
                 let total_steps = clip_bars * (MIDI_STEPS_PER_BAR as usize);
                 let is_auditioning = self.telemetry.midi_audition && self.telemetry.midi_audition_clip_id == Some(clip_id);
 

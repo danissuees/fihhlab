@@ -193,15 +193,17 @@ pub enum TrackAutoParam {
     DelayMix = 2,
     ReverbMix = 3,
     ChipCrush = 4,
+    VstParam = 5,
 }
 
 impl TrackAutoParam {
-    pub const ALL: [TrackAutoParam; 5] = [
+    pub const ALL: [TrackAutoParam; 6] = [
         TrackAutoParam::Vol,
         TrackAutoParam::Pan,
         TrackAutoParam::DelayMix,
         TrackAutoParam::ReverbMix,
         TrackAutoParam::ChipCrush,
+        TrackAutoParam::VstParam,
     ];
 
     pub fn from_u8(v: u8) -> Self {
@@ -210,7 +212,8 @@ impl TrackAutoParam {
             1 => TrackAutoParam::Pan,
             2 => TrackAutoParam::DelayMix,
             3 => TrackAutoParam::ReverbMix,
-            _ => TrackAutoParam::ChipCrush,
+            4 => TrackAutoParam::ChipCrush,
+            _ => TrackAutoParam::VstParam,
         }
     }
 
@@ -221,6 +224,7 @@ impl TrackAutoParam {
             TrackAutoParam::DelayMix => "DLY MIX",
             TrackAutoParam::ReverbMix => "REV MIX",
             TrackAutoParam::ChipCrush => "CRUSH",
+            TrackAutoParam::VstParam => "VST",
         }
     }
 
@@ -231,6 +235,7 @@ impl TrackAutoParam {
             TrackAutoParam::DelayMix => 0.25,
             TrackAutoParam::ReverbMix => 0.25,
             TrackAutoParam::ChipCrush => 0.45,
+            TrackAutoParam::VstParam => 0.5,
         }
     }
 
@@ -242,6 +247,7 @@ impl TrackAutoParam {
             TrackAutoParam::DelayMix => n,
             TrackAutoParam::ReverbMix => n,
             TrackAutoParam::ChipCrush => n,
+            TrackAutoParam::VstParam => n,
         }
     }
 
@@ -258,7 +264,10 @@ impl TrackAutoParam {
                     format!("R{:.0}", v * 100.0)
                 }
             }
-            TrackAutoParam::DelayMix | TrackAutoParam::ReverbMix | TrackAutoParam::ChipCrush => {
+            TrackAutoParam::DelayMix
+            | TrackAutoParam::ReverbMix
+            | TrackAutoParam::ChipCrush
+            | TrackAutoParam::VstParam => {
                 format!("{:.0}%", v * 100.0)
             }
         }
@@ -273,6 +282,9 @@ pub struct TrackAutomation {
     pub delay_mix: Vec<AutoPoint>,
     pub reverb_mix: Vec<AutoPoint>,
     pub chip_crush: Vec<AutoPoint>,
+    pub vst_param: Vec<AutoPoint>,
+    pub vst_slot: u8,
+    pub vst_param_idx: u16,
 }
 
 impl TrackAutomation {
@@ -283,6 +295,7 @@ impl TrackAutomation {
             TrackAutoParam::DelayMix => &self.delay_mix,
             TrackAutoParam::ReverbMix => &self.reverb_mix,
             TrackAutoParam::ChipCrush => &self.chip_crush,
+            TrackAutoParam::VstParam => &self.vst_param,
         }
     }
 
@@ -293,6 +306,7 @@ impl TrackAutomation {
             TrackAutoParam::DelayMix => &mut self.delay_mix,
             TrackAutoParam::ReverbMix => &mut self.reverb_mix,
             TrackAutoParam::ChipCrush => &mut self.chip_crush,
+            TrackAutoParam::VstParam => &mut self.vst_param,
         }
     }
 }
@@ -303,20 +317,23 @@ pub enum MasterAutoParam {
     Speed = 0,
     Drive = 1,
     Grain = 2,
+    Gain = 3,
 }
 
 impl MasterAutoParam {
-    pub const ALL: [MasterAutoParam; 3] = [
+    pub const ALL: [MasterAutoParam; 4] = [
         MasterAutoParam::Speed,
         MasterAutoParam::Drive,
         MasterAutoParam::Grain,
+        MasterAutoParam::Gain,
     ];
 
     pub fn from_u8(v: u8) -> Self {
         match v {
             0 => MasterAutoParam::Speed,
             1 => MasterAutoParam::Drive,
-            _ => MasterAutoParam::Grain,
+            2 => MasterAutoParam::Grain,
+            _ => MasterAutoParam::Gain,
         }
     }
 
@@ -325,6 +342,7 @@ impl MasterAutoParam {
             MasterAutoParam::Speed => "SPEED",
             MasterAutoParam::Drive => "DRIVE",
             MasterAutoParam::Grain => "GRAIN",
+            MasterAutoParam::Gain => "VOL",
         }
     }
 
@@ -333,6 +351,7 @@ impl MasterAutoParam {
             MasterAutoParam::Speed => 0.5,
             MasterAutoParam::Drive => (1.25 - 1.0) / 4.0,
             MasterAutoParam::Grain => 0.0,
+            MasterAutoParam::Gain => 0.5,
         }
     }
 
@@ -342,6 +361,7 @@ impl MasterAutoParam {
             MasterAutoParam::Speed => 0.40 + n * 1.20,
             MasterAutoParam::Drive => 1.0 + n * 4.0,
             MasterAutoParam::Grain => n * 0.05,
+            MasterAutoParam::Gain => n * 2.0,
         }
     }
 
@@ -351,6 +371,7 @@ impl MasterAutoParam {
             MasterAutoParam::Speed => format!("{:.2}x", v),
             MasterAutoParam::Drive => format!("{:.2}", v),
             MasterAutoParam::Grain => format!("{:.3}", v),
+            MasterAutoParam::Gain => format!("{:.0}%", v * 100.0),
         }
     }
 }
@@ -361,6 +382,7 @@ pub struct MasterAutomation {
     pub speed: Vec<AutoPoint>,
     pub drive: Vec<AutoPoint>,
     pub grain: Vec<AutoPoint>,
+    pub gain: Vec<AutoPoint>,
 }
 
 impl MasterAutomation {
@@ -369,6 +391,7 @@ impl MasterAutomation {
             MasterAutoParam::Speed => &self.speed,
             MasterAutoParam::Drive => &self.drive,
             MasterAutoParam::Grain => &self.grain,
+            MasterAutoParam::Gain => &self.gain,
         }
     }
 
@@ -377,6 +400,7 @@ impl MasterAutomation {
             MasterAutoParam::Speed => &mut self.speed,
             MasterAutoParam::Drive => &mut self.drive,
             MasterAutoParam::Grain => &mut self.grain,
+            MasterAutoParam::Gain => &mut self.gain,
         }
     }
 }
@@ -452,7 +476,7 @@ impl SynthCategory {
     }
 }
 
-pub const SYNTH_ENGINE_COUNT: usize = 9;
+pub const SYNTH_ENGINE_COUNT: usize = 10;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SynthSound {
@@ -505,6 +529,15 @@ pub enum SynthSound {
     TropiMarimba,
     SonideroSqLead,
     CumbiaAccordionReed,
+    // Dedicated Bass Lab engines
+    Bass808,
+    BassReese,
+    BassFm,
+    BassPrecision,
+    BassSlap,
+    BassUpright,
+    BassMoogSub,
+    BassWobble,
 }
 
 impl SynthSound {
@@ -555,6 +588,14 @@ impl SynthSound {
             42 => SynthSound::TropiMarimba,
             43 => SynthSound::SonideroSqLead,
             44 => SynthSound::CumbiaAccordionReed,
+            45 => SynthSound::Bass808,
+            46 => SynthSound::BassReese,
+            47 => SynthSound::BassFm,
+            48 => SynthSound::BassPrecision,
+            49 => SynthSound::BassSlap,
+            50 => SynthSound::BassUpright,
+            51 => SynthSound::BassMoogSub,
+            52 => SynthSound::BassWobble,
             _ => SynthSound::Omnichord,
         }
     }
@@ -771,6 +812,7 @@ pub enum SynthEngine {
     ElectricPiano,
     Organ,
     Cumbia,
+    BassLab,
 }
 
 impl SynthEngine {
@@ -784,6 +826,7 @@ impl SynthEngine {
         SynthEngine::ElectricPiano,
         SynthEngine::Organ,
         SynthEngine::Cumbia,
+        SynthEngine::BassLab,
     ];
 
     pub fn from_u8(v: u8) -> Self {
@@ -797,7 +840,7 @@ impl SynthEngine {
             | SynthEngine::Juno106
             | SynthEngine::Prophet5
             | SynthEngine::Tb303Acid => SynthCategory::Modular,
-            SynthEngine::ElectricPiano | SynthEngine::Organ => {
+            SynthEngine::ElectricPiano | SynthEngine::Organ | SynthEngine::BassLab => {
                 SynthCategory::Keyboards
             }
             SynthEngine::Cumbia => SynthCategory::Cumbia,
@@ -815,6 +858,7 @@ impl SynthEngine {
             SynthEngine::ElectricPiano => "ELECTRIC PIANO",
             SynthEngine::Organ => "VINTAGE ORGAN",
             SynthEngine::Cumbia => "CUMBIA",
+            SynthEngine::BassLab => "BASS LAB",
         }
     }
 
@@ -829,6 +873,7 @@ impl SynthEngine {
             SynthEngine::ElectricPiano => "RHODES MK1 · WURLITZER · DX7 · CLAVINET",
             SynthEngine::Organ => "HAMMOND B3 · VOX CONTINENTAL · KORG M1",
             SynthEngine::Cumbia => "CARITA TROPICAL · KEYTAR · D-50 · M1 · BRASS",
+            SynthEngine::BassLab => "808 · P-BASS · SLAP · UPRIGHT · FM · REESE · MOOG · WOBBLE",
         }
     }
 
@@ -844,6 +889,7 @@ impl SynthEngine {
                 | SynthEngine::Juno106
                 | SynthEngine::Prophet5
                 | SynthEngine::Tb303Acid
+                | SynthEngine::BassLab
         )
     }
 
@@ -980,6 +1026,24 @@ impl SynthEngine {
                 SynthPresetDef { name: "TROPICAL MARIMBA", params: SynthParams::new_base(SynthSound::TropiMarimba, 0.62, 0.00026, 0.68, 0.24) },
                 SynthPresetDef { name: "SONIDERO SQUARE LEAD", params: SynthParams::new_base(SynthSound::SonideroSqLead, 0.56, 0.00024, 0.74, 0.36) },
                 SynthPresetDef { name: "MUSETTE CUMBIA REED", params: SynthParams::new_base(SynthSound::CumbiaAccordionReed, 0.56, 0.00020, 0.60, 0.40) },
+            ] },
+            SynthEngine::BassLab => const { &[
+                SynthPresetDef { name: "TRAP 808 SUB", params: SynthParams::new_mod(SynthSound::Bass808, 0.68, 0.00010, 0.24, 0.04, 0.10, 0.15, 0.0, 0.004, SynthWave::Tri, 0.90, 0.20, 0.18, LfoTarget::Filter, 0.04, true) },
+                SynthPresetDef { name: "DISTORTED 808 BLOW", params: SynthParams::new_mod(SynthSound::Bass808, 0.64, 0.00012, 0.56, 0.08, 0.22, 0.18, 0.0, 0.003, SynthWave::Tri, 0.85, 0.35, 0.82, LfoTarget::Filter, 0.05, true) },
+                SynthPresetDef { name: "GLIDE DRILL 808", params: SynthParams::new_mod(SynthSound::Bass808, 0.66, 0.00011, 0.40, 0.06, 0.18, 0.18, 0.0, 0.004, SynthWave::Tri, 0.88, 0.28, 0.48, LfoTarget::Filter, 0.42, true) },
+                SynthPresetDef { name: "MOTOWN P-BASS", params: SynthParams::new_mod(SynthSound::BassPrecision, 0.68, 0.00022, 0.32, 0.10, 0.18, 0.20, 0.0, 0.006, SynthWave::Tri, 0.62, 0.40, 0.22, LfoTarget::Filter, 0.0, false) },
+                SynthPresetDef { name: "JAZZ FINGER BASS", params: SynthParams::new_mod(SynthSound::BassPrecision, 0.66, 0.00024, 0.64, 0.14, 0.32, 0.22, 0.0, 0.005, SynthWave::Saw, 0.48, 0.56, 0.28, LfoTarget::Filter, 0.0, false) },
+                SynthPresetDef { name: "INDIE PICKED BASS", params: SynthParams::new_mod(SynthSound::BassPrecision, 0.64, 0.00028, 0.82, 0.18, 0.38, 0.25, 0.0, 0.002, SynthWave::Saw, 0.42, 0.74, 0.44, LfoTarget::Filter, 0.0, false) },
+                SynthPresetDef { name: "SLAP FUNK BASS", params: SynthParams::new_mod(SynthSound::BassSlap, 0.66, 0.00030, 0.78, 0.12, 0.42, 0.24, 0.0, 0.002, SynthWave::Pulse, 0.55, 0.82, 0.36, LfoTarget::Filter, 0.0, false) },
+                SynthPresetDef { name: "THUMB POP GOSPEL", params: SynthParams::new_mod(SynthSound::BassSlap, 0.66, 0.00024, 0.52, 0.10, 0.28, 0.20, 0.0, 0.003, SynthWave::Tri, 0.72, 0.64, 0.24, LfoTarget::Filter, 0.0, false) },
+                SynthPresetDef { name: "JAZZ UPRIGHT WOOD", params: SynthParams::new_mod(SynthSound::BassUpright, 0.70, 0.00018, 0.38, 0.14, 0.16, 0.18, 0.0, 0.014, SynthWave::Tri, 0.58, 0.32, 0.12, LfoTarget::Filter, 0.0, false) },
+                SynthPresetDef { name: "DX7 LATELY BASS", params: SynthParams::new_mod(SynthSound::BassFm, 0.64, 0.00026, 0.62, 0.10, 0.20, 0.20, 0.0, 0.002, SynthWave::Tri, 0.68, 0.65, 0.24, LfoTarget::Filter, 0.0, false) },
+                SynthPresetDef { name: "UK HOUSE DONK FM", params: SynthParams::new_mod(SynthSound::BassFm, 0.64, 0.00038, 0.86, 0.08, 0.30, 0.22, 0.0, 0.001, SynthWave::Pulse, 0.52, 0.84, 0.38, LfoTarget::Filter, 0.0, true) },
+                SynthPresetDef { name: "REESE DNB SUB", params: SynthParams::new_mod(SynthSound::BassReese, 0.62, 0.00014, 0.36, 0.58, 0.34, 0.24, 0.22, 0.010, SynthWave::Saw, 0.78, 0.30, 0.36, LfoTarget::Filter, 0.16, true) },
+                SynthPresetDef { name: "CYBER REESE GROWL", params: SynthParams::new_mod(SynthSound::BassReese, 0.60, 0.00016, 0.68, 0.76, 0.54, 0.32, 0.34, 0.006, SynthWave::Saw, 0.72, 0.52, 0.78, LfoTarget::Filter, 0.14, true) },
+                SynthPresetDef { name: "MOOG SUB PHATTY", params: SynthParams::new_mod(SynthSound::BassMoogSub, 0.64, 0.00024, 0.42, 0.22, 0.46, 0.22, 0.12, 0.004, SynthWave::Saw, 0.86, 0.74, 0.46, LfoTarget::Filter, 0.08, true).with_ext(-12, true, 0.0) },
+                SynthPresetDef { name: "FUNK RUBBER SYNTH", params: SynthParams::new_mod(SynthSound::BassMoogSub, 0.62, 0.00030, 0.56, 0.18, 0.76, 0.30, 0.16, 0.003, SynthWave::Pulse, 0.64, 0.88, 0.40, LfoTarget::Filter, 0.18, true).with_ext(0, true, 0.0) },
+                SynthPresetDef { name: "DUBSTEP WOBBLE", params: SynthParams::new_mod(SynthSound::BassWobble, 0.62, 0.00022, 0.52, 0.44, 0.74, 0.62, 0.86, 0.004, SynthWave::Saw, 0.76, 0.42, 0.72, LfoTarget::Filter, 0.12, true) },
             ] },
         }
     }
@@ -1212,7 +1276,7 @@ impl MidiClip {
     }
 
     pub fn total_steps(&self) -> u16 {
-        (self.length_bars.clamp(1, 64) as u16) * MIDI_STEPS_PER_BAR
+        (self.length_bars.clamp(1, 256) as u16) * MIDI_STEPS_PER_BAR
     }
 }
 
@@ -1311,6 +1375,7 @@ pub enum TransportCmd {
     ToggleTrackAuto(usize),
     SetTrackAutoLane { track: usize, param: TrackAutoParam, points: Vec<AutoPoint> },
     ClearTrackAutoLane { track: usize, param: TrackAutoParam },
+    SetTrackAutoVstTarget { track: usize, slot: usize, param_idx: usize },
     ToggleMasterAuto,
     SetMasterAutoLane { param: MasterAutoParam, points: Vec<AutoPoint> },
     ClearMasterAutoLane { param: MasterAutoParam },

@@ -3,6 +3,7 @@ use crate::types::{
     SynthUiLayout, SynthWave, TransportCmd, PEAK_BUCKET_SIZE, PIANO_KEYS_COUNT, STRUM_STRINGS,
     TOTAL_BUCKETS, WAVEFORM_BINS,
 };
+use crate::ui::orchid::{OrchidBase, OrchidMode};
 use crate::ui::{FihhlabApp, UiTheme, TE_AMBER, TE_CYAN, TE_MINT, TE_ORANGE, TE_VIOLET, TRACK_COLORS};
 use eframe::egui::{self, Color32, Pos2, Rect, Sense, Stroke, Vec2};
 use std::f32::consts::PI;
@@ -392,6 +393,285 @@ impl FihhlabApp {
                 let _ = self.cmd_tx.push(TransportCmd::SynthNoteOff(m as i32));
             }
         }
+        let mut orchid_offs = Vec::new();
+        self.orchid.release_all(&mut orchid_offs);
+        for m in orchid_offs {
+            let _ = self.cmd_tx.push(TransportCmd::SynthNoteOff(m));
+        }
+    }
+
+    fn draw_orchid_console(&mut self, ui: &mut egui::Ui, p: &egui::Painter, rect: Rect) {
+        let th = self.theme();
+        p.rect_filled(rect, 6.0, th.surface_alt);
+        p.rect_stroke(rect, 6.0, Stroke::new(1.2, th.panel_border), egui::StrokeKind::Inside);
+
+        let inner = rect.shrink2(Vec2::new(8.0, 5.0));
+        let box_frame = egui::Frame::new()
+            .fill(th.panel)
+            .stroke(Stroke::new(1.0, th.panel_border))
+            .corner_radius(5.0)
+            .inner_margin(egui::Margin::symmetric(6, 4));
+
+        ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| {
+            ui.columns(3, |cols| {
+                // COL 1: ORCHID 2x4 CHORD MATRIX (LEFT HAND: 1-4 / Q-R)
+                cols[0].allocate_ui(Vec2::new(cols[0].available_width(), inner.height()), |ui| {
+                    box_frame.show(ui, |ui| {
+                        ui.set_min_height((inner.height() - 10.0).max(36.0));
+                        let eff_base = self.orchid.effective_base();
+                        let (e6, em7, emaj7, e9) = self.orchid.effective_exts();
+
+                        ui.horizontal(|ui| {
+                            ui.label(egui::RichText::new("CHORD").monospace().size(8.5).strong().color(TE_ORANGE));
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                if Self::te_button(ui, "CLR [D]", false, th.text_muted).clicked() {
+                                    self.orchid.ext_6_locked = false;
+                                    self.orchid.ext_m7_locked = false;
+                                    self.orchid.ext_maj7_locked = false;
+                                    self.orchid.ext_9_locked = false;
+                                }
+                            });
+                        });
+
+                        let btn_w = ((ui.available_width() - 12.0) / 4.0).max(32.0);
+                        let btn_h = ((ui.available_height() - 8.0) * 0.48).clamp(20.0, 32.0);
+
+                        // Row 1: DIM / MIN / MAJ / SUS (keys 1-4)
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 4.0;
+                            for b in OrchidBase::ALL {
+                                let active = eff_base == b;
+                                let (r, resp) = ui.allocate_exact_size(Vec2::new(btn_w, btn_h), Sense::click());
+                                if resp.clicked() {
+                                    self.orchid.base_locked = b;
+                                }
+                                let bp = ui.painter_at(r);
+                                bp.rect_filled(
+                                    r,
+                                    4.0,
+                                    if active { TE_ORANGE } else { th.surface },
+                                );
+                                bp.rect_stroke(
+                                    r,
+                                    4.0,
+                                    Stroke::new(1.0, if active { Color32::WHITE } else { th.panel_border }),
+                                    egui::StrokeKind::Inside,
+                                );
+                                bp.text(
+                                    Pos2::new(r.center().x, r.center().y - 4.0),
+                                    egui::Align2::CENTER_CENTER,
+                                    b.label(),
+                                    egui::FontId::monospace(9.5),
+                                    if active { Color32::BLACK } else { th.text_primary },
+                                );
+                                bp.text(
+                                    Pos2::new(r.center().x, r.bottom() - 5.5),
+                                    egui::Align2::CENTER_CENTER,
+                                    b.key_hint(),
+                                    egui::FontId::monospace(7.5),
+                                    if active { Color32::from_rgb(30, 20, 15) } else { th.text_muted },
+                                );
+                            }
+                        });
+
+                        ui.add_space(3.0);
+
+                        // Row 2: 6 / m7 / M7 / 9 (keys Q W E R)
+                        let exts: [(&str, &str, bool, usize); 4] = [
+                            ("6", "Q", e6, 0),
+                            ("m7", "W", em7, 1),
+                            ("M7", "E", emaj7, 2),
+                            ("9", "R", e9, 3),
+                        ];
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 4.0;
+                            for (lbl, hint, active, idx) in exts {
+                                let (r, resp) = ui.allocate_exact_size(Vec2::new(btn_w, btn_h), Sense::click());
+                                if resp.clicked() {
+                                    match idx {
+                                        0 => self.orchid.ext_6_locked = !self.orchid.ext_6_locked,
+                                        1 => self.orchid.ext_m7_locked = !self.orchid.ext_m7_locked,
+                                        2 => self.orchid.ext_maj7_locked = !self.orchid.ext_maj7_locked,
+                                        _ => self.orchid.ext_9_locked = !self.orchid.ext_9_locked,
+                                    }
+                                }
+                                let bp = ui.painter_at(r);
+                                bp.rect_filled(
+                                    r,
+                                    4.0,
+                                    if active { TE_CYAN } else { th.surface },
+                                );
+                                bp.rect_stroke(
+                                    r,
+                                    4.0,
+                                    Stroke::new(1.0, if active { Color32::WHITE } else { th.panel_border }),
+                                    egui::StrokeKind::Inside,
+                                );
+                                bp.text(
+                                    Pos2::new(r.center().x, r.center().y - 4.0),
+                                    egui::Align2::CENTER_CENTER,
+                                    lbl,
+                                    egui::FontId::monospace(9.5),
+                                    if active { Color32::BLACK } else { th.text_primary },
+                                );
+                                bp.text(
+                                    Pos2::new(r.center().x, r.bottom() - 5.5),
+                                    egui::Align2::CENTER_CENTER,
+                                    hint,
+                                    egui::FontId::monospace(7.5),
+                                    if active { Color32::from_rgb(15, 28, 32) } else { th.text_muted },
+                                );
+                            }
+                        });
+                    });
+                });
+
+                // COL 2: CHORD DISPLAY + VOICING DIAL + BASS / HOLD
+                cols[1].allocate_ui(Vec2::new(cols[1].available_width(), inner.height()), |ui| {
+                    box_frame.show(ui, |ui| {
+                        ui.set_min_height((inner.height() - 10.0).max(36.0));
+                        let root_for_lbl = self.orchid.active_root.unwrap_or((self.synth_octave + 1) * 12);
+                        let chord_txt = self.orchid.chord_name(root_for_lbl);
+
+                        ui.horizontal(|ui| {
+                            // Voicing Dial (drag vertically or scroll wheel)
+                            let mut v_norm = self.orchid.voicing as f32 / 8.0;
+                            let knob_sz = (inner.height() * 0.44).clamp(28.0, 42.0);
+                            if Self::modular_knob(ui, "VOICE", &mut v_norm, 0.0, TE_AMBER, knob_sz) {
+                                self.orchid.voicing = (v_norm * 8.0).round().clamp(0.0, 8.0) as u8;
+                            }
+                            if ui.rect_contains_pointer(inner) {
+                                let scroll_y: f32 = ui.ctx().input(|i| {
+                                    i.events
+                                        .iter()
+                                        .filter_map(|e| match e {
+                                            egui::Event::MouseWheel { delta, .. } => Some(delta.y),
+                                            _ => None,
+                                        })
+                                        .sum()
+                                });
+                                if scroll_y > 0.1 {
+                                    self.orchid.voicing = (self.orchid.voicing + 1) % 9;
+                                } else if scroll_y < -0.1 {
+                                    self.orchid.voicing = if self.orchid.voicing == 0 { 8 } else { self.orchid.voicing - 1 };
+                                }
+                            }
+
+                            ui.vertical(|ui| {
+                                ui.horizontal(|ui| {
+                                    ui.label(
+                                        egui::RichText::new(&chord_txt)
+                                            .monospace()
+                                            .size(14.0)
+                                            .strong()
+                                            .color(if self.orchid.active_root.is_some() { TE_ORANGE } else { th.text_primary }),
+                                    );
+                                    ui.label(
+                                        egui::RichText::new(self.orchid.voicing_label())
+                                            .monospace()
+                                            .size(9.5)
+                                            .strong()
+                                            .color(TE_AMBER),
+                                    );
+                                });
+                                ui.horizontal(|ui| {
+                                    if Self::te_button(ui, "<", false, TE_AMBER).clicked() {
+                                        self.orchid.voicing = if self.orchid.voicing == 0 { 8 } else { self.orchid.voicing - 1 };
+                                    }
+                                    if Self::te_button(ui, ">", false, TE_AMBER).clicked() {
+                                        self.orchid.voicing = (self.orchid.voicing + 1) % 9;
+                                    }
+                                    if Self::te_button(ui, "BASS", self.orchid.bass_on, TE_AMBER)
+                                        .on_hover_text("Root bass layer (Key: T)")
+                                        .clicked()
+                                    {
+                                        self.orchid.bass_on = !self.orchid.bass_on;
+                                    }
+                                    if Self::te_button(ui, "HOLD", self.orchid.hold, TE_MINT)
+                                        .on_hover_text("Latch chord (Key: Tab)")
+                                        .clicked()
+                                    {
+                                        self.orchid.hold = !self.orchid.hold;
+                                    }
+                                });
+                            });
+                        });
+                    });
+                });
+
+                // COL 3: PERFORMANCE MODES (CHORD / STRUM / SLOP / ARP / HARP / PAT)
+                cols[2].allocate_ui(Vec2::new(cols[2].available_width(), inner.height()), |ui| {
+                    box_frame.show(ui, |ui| {
+                        ui.set_min_height((inner.height() - 10.0).max(36.0));
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 3.0;
+                            for m in OrchidMode::ALL {
+                                if Self::te_button(ui, m.label(), self.orchid.mode == m, TE_MINT).clicked() {
+                                    self.orchid.mode = m;
+                                    // Retrigger cleanly if holding a chord
+                                    self.orchid.last_chord_sig = (-1, 0, 0, 0, false);
+                                }
+                            }
+                        });
+                        ui.add_space(4.0);
+                        ui.horizontal(|ui| {
+                            match self.orchid.mode {
+                                OrchidMode::Chord => {
+                                    ui.label(
+                                        egui::RichText::new("SHIFT: MODE · 5/6: VOICING · T: BASS · TAB: HOLD")
+                                            .monospace()
+                                            .size(8.0)
+                                            .color(th.text_muted),
+                                    );
+                                }
+                                OrchidMode::Strum | OrchidMode::Slop | OrchidMode::Harp => {
+                                    let lbl = match self.orchid.mode {
+                                        OrchidMode::Strum => "STRUM",
+                                        OrchidMode::Slop => "SLOP",
+                                        _ => "SPEED",
+                                    };
+                                    ui.label(egui::RichText::new(lbl).monospace().size(9.0).color(TE_MINT));
+                                    ui.add(
+                                        egui::Slider::new(&mut self.orchid.amount, 0.0..=1.0)
+                                            .show_value(false),
+                                    );
+                                    ui.label(
+                                        egui::RichText::new(format!("{}%", (self.orchid.amount * 100.0).round() as i32))
+                                            .monospace()
+                                            .size(9.0)
+                                            .color(th.text_primary),
+                                    );
+                                }
+                                OrchidMode::Arp => {
+                                    if Self::te_button(ui, &format!("{} [A]", self.orchid.arp_dir.label()), true, TE_CYAN).clicked() {
+                                        self.orchid.arp_dir = self.orchid.arp_dir.next();
+                                    }
+                                    if Self::te_button(ui, &format!("{} [S]", self.orchid.div.label()), true, TE_AMBER).clicked() {
+                                        self.orchid.div = self.orchid.div.next();
+                                    }
+                                    ui.label(
+                                        egui::RichText::new(format!("{:.0} BPM", self.telemetry.bpm))
+                                            .monospace()
+                                            .size(9.0)
+                                            .color(th.text_muted),
+                                    );
+                                }
+                                OrchidMode::Pattern => {
+                                    if Self::te_button(ui, &format!("{} [A]", self.orchid.pattern.label()), true, TE_VIOLET).clicked() {
+                                        self.orchid.pattern = self.orchid.pattern.next();
+                                    }
+                                    ui.label(egui::RichText::new("GATE").monospace().size(8.5).color(th.text_muted));
+                                    ui.add(
+                                        egui::Slider::new(&mut self.orchid.amount, 0.0..=1.0)
+                                            .show_value(false),
+                                    );
+                                }
+                            }
+                        });
+                    });
+                });
+            });
+        });
     }
 
     fn draw_real_piano_keybed(
@@ -401,7 +681,10 @@ impl FihhlabApp {
         kb_rect: Rect,
         accent: Color32,
         next_poly_down: &mut [bool; 128],
-    ) {
+        orchid_mode: bool,
+        orchid_root: Option<i32>,
+        orchid_bass: Option<i32>,
+    ) -> Option<i32> {
         let kb_resp = ui.interact(kb_rect, ui.scope_id().with("real_piano_kb"), Sense::click_and_drag());
 
         // Chasis del piano con barra superior de madera/fieltro rojo
@@ -418,7 +701,7 @@ impl FihhlabApp {
             Pos2::new(kb_rect.left() + 3.0, kb_rect.top() + rail_h),
             Vec2::new(kb_rect.width() - 6.0, 2.5),
         );
-        p.rect_filled(felt_rail, 0.0, Color32::from_rgb(156, 36, 44));
+        p.rect_filled(felt_rail, 0.0, if orchid_mode { TE_MINT } else { Color32::from_rgb(156, 36, 44) });
 
         let inner = Rect::from_min_max(
             Pos2::new(kb_rect.left() + 6.0, felt_rail.bottom() + 1.5),
@@ -427,8 +710,9 @@ impl FihhlabApp {
 
         let base_c = (self.synth_octave + 1) * 12;
         const WHITE_SEMITONES: [i32; 15] = [0, 2, 4, 5, 7, 9, 11, 12, 14, 16, 17, 19, 21, 23, 24];
-        const WHITE_HINTS: [&str; 15] = ["A", "S", "D", "F", "G", "H", "J", "K", "L", ";", "", "", "", "", ""];
-        const BLACK_SPECS: [(usize, i32, &str); 10] = [
+        const WHITE_HINTS_STD: [&str; 15] = ["A", "S", "D", "F", "G", "H", "J", "K", "L", ";", "", "", "", "", ""];
+        const WHITE_HINTS_ORCHID: [&str; 15] = ["C", "V", "B", "N", "M", ",", ".", "/", "", "", "", "", "", "", ""];
+        const BLACK_SPECS_STD: [(usize, i32, &str); 10] = [
             (0, 1, "W"),
             (1, 3, "E"),
             (3, 6, "T"),
@@ -440,6 +724,20 @@ impl FihhlabApp {
             (11, 20, ""),
             (12, 22, ""),
         ];
+        const BLACK_SPECS_ORCHID: [(usize, i32, &str); 10] = [
+            (0, 1, "F"),
+            (1, 3, "G"),
+            (3, 6, "J"),
+            (4, 8, "K"),
+            (5, 10, "L"),
+            (7, 13, ""),
+            (8, 15, ""),
+            (10, 18, ""),
+            (11, 20, ""),
+            (12, 22, ""),
+        ];
+        let white_hints = if orchid_mode { &WHITE_HINTS_ORCHID } else { &WHITE_HINTS_STD };
+        let black_specs = if orchid_mode { &BLACK_SPECS_ORCHID } else { &BLACK_SPECS_STD };
 
         let white_gap = 2.0;
         let num_w = WHITE_SEMITONES.len() as f32;
@@ -451,7 +749,7 @@ impl FihhlabApp {
         let mut hovered_midi: Option<i32> = None;
         if let Some(pos) = hover_pos {
             if inner.contains(pos) {
-                for &(w_idx, semi, _) in &BLACK_SPECS {
+                for &(w_idx, semi, _) in black_specs {
                     let x_center = inner.left() + (w_idx as f32 + 1.0) * (w_key_w + white_gap) - white_gap * 0.5;
                     let b_rect = Rect::from_min_size(
                         Pos2::new(x_center - b_key_w * 0.5, inner.top()),
@@ -470,11 +768,12 @@ impl FihhlabApp {
             }
         }
 
+        let mut mouse_hit_midi: Option<i32> = None;
         if kb_resp.is_pointer_button_down_on() {
             if let Some(pos) = kb_resp.interact_pointer_pos() {
                 if inner.contains(pos) {
                     let mut hit_midi: Option<i32> = None;
-                    for &(w_idx, semi, _) in &BLACK_SPECS {
+                    for &(w_idx, semi, _) in black_specs {
                         let x_center = inner.left() + (w_idx as f32 + 1.0) * (w_key_w + white_gap) - white_gap * 0.5;
                         let b_rect = Rect::from_min_size(
                             Pos2::new(x_center - b_key_w * 0.5, inner.top()),
@@ -492,7 +791,10 @@ impl FihhlabApp {
                     }
                     if let Some(m) = hit_midi {
                         if (0..128).contains(&m) {
-                            next_poly_down[m as usize] = true;
+                            mouse_hit_midi = Some(m);
+                            if !orchid_mode {
+                                next_poly_down[m as usize] = true;
+                            }
                         }
                     }
                 }
@@ -503,11 +805,21 @@ impl FihhlabApp {
             let midi = (base_c + semi).clamp(0, 127);
             let x = inner.left() + idx as f32 * (w_key_w + white_gap);
             let key_r = Rect::from_min_size(Pos2::new(x, inner.top()), Vec2::new(w_key_w, inner.height()));
-            let pressed = next_poly_down[midi as usize];
+            let is_root = orchid_mode && orchid_root == Some(midi);
+            let is_bass = orchid_mode && orchid_bass == Some(midi);
+            let pressed = if orchid_mode {
+                self.poly_notes_down[midi as usize] || is_root
+            } else {
+                next_poly_down[midi as usize]
+            };
             let hovered = hovered_midi == Some(midi);
 
-            let fill = if pressed {
-                accent
+            let fill = if is_root {
+                TE_ORANGE
+            } else if is_bass {
+                TE_AMBER
+            } else if pressed {
+                if orchid_mode { TE_MINT } else { accent }
             } else if hovered {
                 Color32::from_rgb(230, 238, 248)
             } else {
@@ -542,7 +854,7 @@ impl FihhlabApp {
                 egui::FontId::monospace(8.5),
                 if pressed { Color32::BLACK } else { Color32::from_rgb(46, 50, 60) },
             );
-            let hint = WHITE_HINTS[idx];
+            let hint = white_hints[idx];
             if !hint.is_empty() {
                 p.text(
                     Pos2::new(key_r.center().x, key_r.bottom() - 12.0),
@@ -554,14 +866,20 @@ impl FihhlabApp {
             }
         }
 
-        for &(w_idx, semi, hint) in &BLACK_SPECS {
+        for &(w_idx, semi, hint) in black_specs {
             let midi = (base_c + semi).clamp(0, 127);
             let x_center = inner.left() + (w_idx as f32 + 1.0) * (w_key_w + white_gap) - white_gap * 0.5;
             let b_rect = Rect::from_min_size(
                 Pos2::new(x_center - b_key_w * 0.5, inner.top()),
                 Vec2::new(b_key_w, b_key_h),
             );
-            let pressed = next_poly_down[midi as usize];
+            let is_root = orchid_mode && orchid_root == Some(midi);
+            let is_bass = orchid_mode && orchid_bass == Some(midi);
+            let pressed = if orchid_mode {
+                self.poly_notes_down[midi as usize] || is_root
+            } else {
+                next_poly_down[midi as usize]
+            };
             let hovered = hovered_midi == Some(midi);
 
             p.rect_filled(
@@ -572,8 +890,12 @@ impl FihhlabApp {
             p.rect_filled(
                 b_rect,
                 3.0,
-                if pressed {
+                if is_root {
                     TE_ORANGE
+                } else if is_bass {
+                    TE_AMBER
+                } else if pressed {
+                    if orchid_mode { TE_MINT } else { TE_ORANGE }
                 } else if hovered {
                     Color32::from_rgb(44, 48, 58)
                 } else {
@@ -614,10 +936,11 @@ impl FihhlabApp {
                     egui::Align2::CENTER_CENTER,
                     hint,
                     egui::FontId::monospace(8.0),
-                    if pressed { Color32::WHITE } else { Color32::from_gray(185) },
+                    if pressed { Color32::BLACK } else { Color32::from_gray(185) },
                 );
             }
         }
+        mouse_hit_midi
     }
 
     pub fn draw_synth_console(&mut self, ui: &mut egui::Ui, screen_h: f32) {
@@ -680,10 +1003,21 @@ impl FihhlabApp {
 
         let layout = self.synth_engine.ui_layout();
         let is_omni_strum = layout == SynthUiLayout::OmnichordHardware;
+        let supports_orchid = matches!(layout, SynthUiLayout::RealPiano | SynthUiLayout::ModularSynth);
+        let orchid_active = supports_orchid && self.orchid.enabled;
         let mut any_kb_held = false;
         let mut quality_changed_by_arrow = false;
         let mut next_poly_down = [false; 128];
         let mut shift_down = false;
+        let mut orchid_kb_root: Option<i32> = None;
+        let mut orchid_mouse_root: Option<i32> = None;
+
+        // Clear live-held Orchid modifiers each frame; re-read from keyboard below
+        self.orchid.base_held = None;
+        self.orchid.ext_6_held = false;
+        self.orchid.ext_m7_held = false;
+        self.orchid.ext_maj7_held = false;
+        self.orchid.ext_9_held = false;
 
         if !self.is_any_modal_open() && !ui.ctx().egui_wants_keyboard_input() {
             ui.ctx().input(|i| {
@@ -705,6 +1039,97 @@ impl FihhlabApp {
                         if i.key_down(*key) {
                             self.chord_root = *midi;
                             any_kb_held = true;
+                        }
+                    }
+                } else if orchid_active {
+                    // Shift tap cycles Orchid performance mode (CHORD -> STRUM -> SLOP -> ARP -> HARP -> PAT)
+                    if shift_down && !self.orchid.prev_shift_down {
+                        self.orchid.mode = self.orchid.mode.next();
+                        self.orchid.last_chord_sig = (-1, 0, 0, 0, false);
+                    }
+                    self.orchid.prev_shift_down = shift_down;
+
+                    if i.key_pressed(egui::Key::Z) {
+                        self.synth_octave = (self.synth_octave - 1).clamp(2, 6);
+                    }
+                    if i.key_pressed(egui::Key::X) {
+                        self.synth_octave = (self.synth_octave + 1).clamp(2, 6);
+                    }
+                    if i.key_pressed(egui::Key::ArrowUp) || i.key_pressed(egui::Key::Num6) {
+                        self.orchid.voicing = (self.orchid.voicing + 1) % 9;
+                    }
+                    if i.key_pressed(egui::Key::ArrowDown) || i.key_pressed(egui::Key::Num5) {
+                        self.orchid.voicing = if self.orchid.voicing == 0 { 8 } else { self.orchid.voicing - 1 };
+                    }
+                    if i.key_pressed(egui::Key::ArrowRight) {
+                        self.orchid.mode = self.orchid.mode.next();
+                        self.orchid.last_chord_sig = (-1, 0, 0, 0, false);
+                    }
+                    if i.key_pressed(egui::Key::ArrowLeft) {
+                        self.orchid.mode = self.orchid.mode.prev();
+                        self.orchid.last_chord_sig = (-1, 0, 0, 0, false);
+                    }
+                    if i.key_pressed(egui::Key::Tab) {
+                        self.orchid.hold = !self.orchid.hold;
+                    }
+                    if i.key_pressed(egui::Key::T) {
+                        self.orchid.bass_on = !self.orchid.bass_on;
+                    }
+                    if i.key_pressed(egui::Key::A) {
+                        match self.orchid.mode {
+                            OrchidMode::Arp => self.orchid.arp_dir = self.orchid.arp_dir.next(),
+                            OrchidMode::Pattern => self.orchid.pattern = self.orchid.pattern.next(),
+                            _ => {}
+                        }
+                    }
+                    if i.key_pressed(egui::Key::S) {
+                        if self.orchid.mode == OrchidMode::Arp {
+                            self.orchid.div = self.orchid.div.next();
+                        }
+                    }
+                    if i.key_pressed(egui::Key::D) {
+                        self.orchid.ext_6_locked = false;
+                        self.orchid.ext_m7_locked = false;
+                        self.orchid.ext_maj7_locked = false;
+                        self.orchid.ext_9_locked = false;
+                    }
+
+                    // Left hand: 1-4 Chord Type (live hold), Q-R Extensions (live hold)
+                    if i.key_down(egui::Key::Num1) {
+                        self.orchid.base_held = Some(OrchidBase::Dim);
+                    } else if i.key_down(egui::Key::Num2) {
+                        self.orchid.base_held = Some(OrchidBase::Min);
+                    } else if i.key_down(egui::Key::Num3) {
+                        self.orchid.base_held = Some(OrchidBase::Maj);
+                    } else if i.key_down(egui::Key::Num4) {
+                        self.orchid.base_held = Some(OrchidBase::Sus);
+                    }
+                    self.orchid.ext_6_held = i.key_down(egui::Key::Q);
+                    self.orchid.ext_m7_held = i.key_down(egui::Key::W);
+                    self.orchid.ext_maj7_held = i.key_down(egui::Key::E);
+                    self.orchid.ext_9_held = i.key_down(egui::Key::R);
+
+                    // Right hand: authentic 13-key Orchid piano (C..C+1, US & LATAM safe)
+                    let base_c = (self.synth_octave + 1) * 12;
+                    const ORCHID_PIANO: [(egui::Key, i32); 14] = [
+                        (egui::Key::C, 0),
+                        (egui::Key::F, 1),
+                        (egui::Key::V, 2),
+                        (egui::Key::G, 3),
+                        (egui::Key::B, 4),
+                        (egui::Key::N, 5),
+                        (egui::Key::J, 6),
+                        (egui::Key::M, 7),
+                        (egui::Key::K, 8),
+                        (egui::Key::Comma, 9),
+                        (egui::Key::L, 10),
+                        (egui::Key::Period, 11),
+                        (egui::Key::Slash, 12),
+                        (egui::Key::Minus, 12),
+                    ];
+                    for &(k, semi) in &ORCHID_PIANO {
+                        if i.key_down(k) {
+                            orchid_kb_root = Some((base_c + semi).clamp(36, 96));
                         }
                     }
                 } else {
@@ -819,6 +1244,14 @@ impl FihhlabApp {
 
                 let center_display = if is_omni_strum {
                     format!("{}{}", Self::note_name(self.chord_root), self.chord_quality.label())
+                } else if orchid_active {
+                    let r = self.orchid.active_root.unwrap_or((self.synth_octave + 1) * 12);
+                    format!(
+                        "{} · {} · {}",
+                        self.orchid.chord_name(r),
+                        self.orchid.voicing_label(),
+                        self.orchid.mode.label()
+                    )
                 } else {
                     let active_names: Vec<String> = self
                         .poly_notes_down
@@ -1496,7 +1929,7 @@ impl FihhlabApp {
                 }
 
                 SynthUiLayout::RealPiano => {
-                    // === DISEÑO PIANO REAL ===
+                    // === DISEÑO PIANO REAL + MODO ORCHID ===
                     ui.horizontal(|ui| {
                         if Self::te_button(ui, "OCT -", false, TE_CYAN).clicked() {
                             self.synth_octave = (self.synth_octave - 1).clamp(2, 6);
@@ -1515,24 +1948,121 @@ impl FihhlabApp {
                         if Self::te_button(ui, "SUSTAIN", sustain_active, TE_MINT).clicked() {
                             self.synth_sustain_latched = !self.synth_sustain_latched;
                         }
+                        ui.add_space(6.0);
+                        if Self::te_button(ui, "ORCHID", self.orchid.enabled, TE_ORANGE)
+                            .on_hover_text("Toggle Orchid chord & performance engine")
+                            .clicked()
+                        {
+                            self.release_all_synth_inputs();
+                            self.orchid.enabled = !self.orchid.enabled;
+                        }
+                        if self.synth_engine.uses_modulation() {
+                            ui.add_space(4.0);
+                            if Self::te_button(ui, if self.synth_mono { "MONO" } else { "POLY" }, self.synth_mono, TE_AMBER)
+                                .on_hover_text("Toggle Mono glide vs Poly chords")
+                                .clicked()
+                            {
+                                self.synth_mono = !self.synth_mono;
+                                let _ = self.cmd_tx.push(TransportCmd::SetSynthMono(self.synth_mono));
+                            }
+                        }
                     });
-                    ui.add_space(6.0);
-                    let kb_rect = ui.available_rect_before_wrap();
-                    self.draw_real_piano_keybed(ui, &p, kb_rect, TE_CYAN, &mut next_poly_down);
+                    ui.add_space(5.0);
+                    let area_rect = ui.available_rect_before_wrap();
+                    if self.orchid.enabled {
+                        let orc_h = (area_rect.height() * 0.42)
+                            .min((area_rect.height() - 56.0).max(48.0))
+                            .clamp(68.0, 118.0);
+                        let orc_rect = Rect::from_min_size(area_rect.min, Vec2::new(area_rect.width(), orc_h));
+                        let kb_rect = Rect::from_min_max(
+                            Pos2::new(area_rect.left(), orc_rect.bottom() + 6.0),
+                            area_rect.max,
+                        );
+                        self.draw_orchid_console(ui, &p, orc_rect);
+                        orchid_mouse_root = self.draw_real_piano_keybed(
+                            ui,
+                            &p,
+                            kb_rect,
+                            TE_CYAN,
+                            &mut next_poly_down,
+                            true,
+                            self.orchid.active_root,
+                            self.orchid.bass_note,
+                        );
+                    } else {
+                        let _ = self.draw_real_piano_keybed(
+                            ui,
+                            &p,
+                            area_rect,
+                            TE_CYAN,
+                            &mut next_poly_down,
+                            false,
+                            None,
+                            None,
+                        );
+                    }
                 }
 
                 SynthUiLayout::ModularSynth => {
-                    // === ANALOG MODULAR RACK (MOOG / PROPHET / JUNO / OB-Xa / TB-303) ===
+                    // === ANALOG MODULAR RACK + ORCHID MODE ===
+                    ui.horizontal(|ui| {
+                        if Self::te_button(ui, "MODULAR", !self.orchid.enabled, TE_VIOLET).clicked() {
+                            if self.orchid.enabled {
+                                self.release_all_synth_inputs();
+                                self.orchid.enabled = false;
+                            }
+                        }
+                        if Self::te_button(ui, "ORCHID", self.orchid.enabled, TE_ORANGE)
+                            .on_hover_text("Toggle Orchid chord & performance engine")
+                            .clicked()
+                        {
+                            if !self.orchid.enabled {
+                                self.release_all_synth_inputs();
+                                self.orchid.enabled = true;
+                            }
+                        }
+                        ui.add_space(6.0);
+                        if Self::te_button(ui, "OCT -", false, TE_CYAN).clicked() {
+                            self.synth_octave = (self.synth_octave - 1).clamp(2, 6);
+                        }
+                        ui.label(
+                            egui::RichText::new(format!("OCT {}", self.synth_octave))
+                                .monospace()
+                                .size(9.5)
+                                .color(TE_AMBER),
+                        );
+                        if Self::te_button(ui, "OCT +", false, TE_CYAN).clicked() {
+                            self.synth_octave = (self.synth_octave + 1).clamp(2, 6);
+                        }
+                        let sustain_active = self.synth_sustain_latched || shift_down;
+                        if Self::te_button(ui, "SUSTAIN", sustain_active, TE_MINT).clicked() {
+                            self.synth_sustain_latched = !self.synth_sustain_latched;
+                        }
+                    });
+                    ui.add_space(4.0);
                     let rack_rect = ui.available_rect_before_wrap();
                     let mod_h = (rack_rect.height() * 0.45)
                         .min((rack_rect.height() - 48.0).max(40.0))
-                        .clamp(40.0, 126.0);
+                        .clamp(40.0, 122.0);
                     let mod_rect = Rect::from_min_size(rack_rect.min, Vec2::new(rack_rect.width(), mod_h));
                     let kb_rect = Rect::from_min_max(
                         Pos2::new(rack_rect.left(), mod_rect.bottom() + 6.0),
                         rack_rect.max,
                     );
 
+                    if self.orchid.enabled {
+                        self.draw_orchid_console(ui, &p, mod_rect);
+                        orchid_mouse_root = self.draw_real_piano_keybed(
+                            ui,
+                            &p,
+                            kb_rect,
+                            TE_VIOLET,
+                            &mut next_poly_down,
+                            true,
+                            self.orchid.active_root,
+                            self.orchid.bass_note,
+                        );
+                    } else {
                     // Panel modular con laterales de nogal (wood cheeks)
                     let cheek_w = 10.0;
                     p.rect_filled(mod_rect, 5.0, Color32::from_rgb(20, 22, 28));
@@ -1689,7 +2219,17 @@ impl FihhlabApp {
                         });
                     });
 
-                    self.draw_real_piano_keybed(ui, &p, kb_rect, TE_VIOLET, &mut next_poly_down);
+                    let _ = self.draw_real_piano_keybed(
+                        ui,
+                        &p,
+                        kb_rect,
+                        TE_VIOLET,
+                        &mut next_poly_down,
+                        false,
+                        None,
+                        None,
+                    );
+                    }
                 }
             }
         });
@@ -2095,6 +2635,27 @@ impl FihhlabApp {
                     quality: self.chord_quality,
                     held: held_now,
                 });
+            }
+        } else if orchid_active {
+            // In Orchid mode Shift cycles performance modes; Sustain is controlled via SUSTAIN button
+            let sustain_now = self.synth_sustain_latched;
+            if sustain_now != self.synth_sustain {
+                self.synth_sustain = sustain_now;
+                let _ = self.cmd_tx.push(TransportCmd::SetSynthSustain(sustain_now));
+            }
+            let pressed_root = orchid_mouse_root.or(orchid_kb_root);
+            let (ons, offs) = self.orchid.update(pressed_root, self.telemetry.bpm);
+            for m in offs {
+                if (0..128).contains(&m) {
+                    self.poly_notes_down[m as usize] = false;
+                }
+                let _ = self.cmd_tx.push(TransportCmd::SynthNoteOff(m));
+            }
+            for m in ons {
+                if (0..128).contains(&m) {
+                    self.poly_notes_down[m as usize] = true;
+                }
+                let _ = self.cmd_tx.push(TransportCmd::SynthNoteOn(m));
             }
         } else {
             let sustain_now = self.synth_sustain_latched || shift_down;

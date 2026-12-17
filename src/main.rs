@@ -602,6 +602,7 @@ fn main() -> eframe::Result<()> {
         synth_filter_24db: SynthEngine::Omnichord.default_params().filter_24db,
         synth_noise: SynthEngine::Omnichord.default_params().noise_level,
         poly_notes_down: [false; 128],
+        orchid: crate::ui::orchid::OrchidState::default(),
         synth_reso: SynthEngine::Omnichord.default_params().resonance,
         synth_mod_rate: SynthEngine::Omnichord.default_params().mod_rate,
         synth_mod_depth: SynthEngine::Omnichord.default_params().mod_depth,

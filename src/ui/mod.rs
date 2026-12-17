@@ -1,5 +1,6 @@
 pub mod drums_ui;
 pub mod midi_roll;
+pub mod orchid;
 pub mod synth_ui;
 pub mod views;
 
@@ -354,6 +355,7 @@ pub struct FihhlabApp {
     pub synth_filter_24db: bool,
     pub synth_noise: f32,
     pub poly_notes_down: [bool; 128],
+    pub orchid: orchid::OrchidState,
     pub synth_reso: f32,
     pub synth_mod_rate: f32,
     pub synth_mod_depth: f32,
@@ -661,6 +663,11 @@ impl FihhlabApp {
                         self.poly_notes_down[m] = false;
                         let _ = self.cmd_tx.push(TransportCmd::SynthNoteOff(m as i32));
                     }
+                }
+                let mut orchid_offs = Vec::new();
+                self.orchid.release_all(&mut orchid_offs);
+                for m in orchid_offs {
+                    let _ = self.cmd_tx.push(TransportCmd::SynthNoteOff(m));
                 }
             }
             self.current_tab = next_tab;
@@ -2501,6 +2508,8 @@ impl eframe::App for FihhlabApp {
             self.master_speed_ui = t.master_speed;
             self.drum_active_slot = t.drum_active_slot;
             self.drum_kit_mode = t.drum_kit_mode;
+            self.drum_slot_presets = t.drum_slot_presets;
+            self.drum_preset = t.drum_slot_presets[self.drum_active_slot % DRUM_BANKS];
             self.drum_slot_patterns = t.drum_patterns;
             self.drum_pattern = t.drum_patterns[self.drum_active_slot % DRUM_BANKS];
             self.bpm_ui = t.bpm;
@@ -2584,6 +2593,7 @@ impl eframe::App for FihhlabApp {
             || midi_led_on
             || midi_learning
             || vst_ui_open
+            || self.orchid.is_animating()
             || self.telemetry.master_peak > 0.002
             || self.telemetry.input_peak > 0.002;
         ui.ctx().request_repaint_after(Duration::from_millis(if active_anim {
@@ -2629,7 +2639,13 @@ impl eframe::App for FihhlabApp {
                         let _ = self.cmd_tx.push(TransportCmd::Play);
                     }
                 }
-                if i.key_pressed(egui::Key::Tab) {
+                let orchid_capturing = self.current_tab == ScreenTab::Synth
+                    && self.orchid.enabled
+                    && matches!(
+                        self.synth_engine.ui_layout(),
+                        crate::types::SynthUiLayout::RealPiano | crate::types::SynthUiLayout::ModularSynth
+                    );
+                if i.key_pressed(egui::Key::Tab) && !orchid_capturing {
                     let next = match self.current_tab {
                         ScreenTab::Tape => ScreenTab::Tracks,
                         ScreenTab::Tracks => ScreenTab::Rack,
@@ -2734,7 +2750,7 @@ impl eframe::App for FihhlabApp {
                     }
                 }
 
-                if !i.modifiers.ctrl {
+                if !i.modifiers.ctrl && !orchid_capturing {
                     let jump_bars: isize = if i.modifiers.shift { 4 } else { 1 };
                     if i.key_pressed(egui::Key::Comma) {
                         let _ = self.cmd_tx.push(TransportCmd::StepBars(-jump_bars));
@@ -3960,7 +3976,11 @@ impl eframe::App for FihhlabApp {
                                         ("A - ; / W E T Y U O P", "Play synth keys"),
                                         ("Z / X", "Octave down / up"),
                                         ("SHIFT", "Sustain pedal"),
-                                        ("ARROWS (SYNTH)", "Prev / next preset"),
+                                        ("1-4 / Q-R (ORCHID)", "Chord type / ext"),
+                                        ("C../ / F G J K L", "13-key Orchid piano"),
+                                        ("SHIFT / 5-6 (ORCHID)", "Cycle mode / voicing"),
+                                        ("A / S / D (ORCHID)", "Dir/Pat / Div / Clear"),
+                                        ("T / TAB (ORCHID)", "Bass / Hold latch"),
                                         ("DRAG REELS", "Tape scrub / rev"),
                                         ("DOUBLE-CLICK KNOB", "Reset knob"),
                                         ("ESC", "Close modal"),
