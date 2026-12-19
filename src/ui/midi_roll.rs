@@ -2,7 +2,7 @@ use eframe::egui::{self, Color32, CornerRadius, FontId, Pos2, Rect, Sense, Strok
 use std::collections::BTreeMap;
 
 use crate::types::*;
-use super::orchid::OrchidBase;
+use super::orchid::{OrchidBase, OrchidState};
 use super::{FihhlabApp, ScreenTab, TE_AMBER, TE_CORAL, TE_CYAN, TE_MINT, TE_OLED_BG, TE_ORANGE, TE_VIOLET, TRACK_COLORS};
 
 const NOTE_NAMES: [&str; 12] = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
@@ -357,6 +357,18 @@ impl FihhlabApp {
         }
     }
 
+    fn roll_orchid_notes(&self, root_midi: i32) -> Vec<i32> {
+        let mut notes = self.roll_orchid.build_voicing(root_midi);
+        if self.roll_orchid.bass_on {
+            let bass = OrchidState::compute_bass_midi(root_midi);
+            if !notes.contains(&bass) {
+                notes.push(bass);
+                notes.sort_unstable();
+            }
+        }
+        notes
+    }
+
     fn draw_roll_orchid_matrix(&mut self, ui: &mut egui::Ui, track: usize, audition_on_click: bool) {
         let mut changed = false;
         ui.horizontal_wrapped(|ui| {
@@ -430,6 +442,14 @@ impl FihhlabApp {
                 changed = true;
             }
             ui.separator();
+            if self.te_pill_btn(ui, "BASS", self.roll_orchid.bass_on, TE_CORAL, 38.0, 19.0)
+                .on_hover_text("Include lower-octave root bass note (like Orchid BASS)")
+                .clicked()
+            {
+                self.roll_orchid.bass_on = !self.roll_orchid.bass_on;
+                changed = true;
+            }
+            ui.separator();
             let q_lbl = self.orchid_quality_short();
             ui.label(
                 egui::RichText::new(q_lbl)
@@ -442,7 +462,7 @@ impl FihhlabApp {
         if changed && audition_on_click {
             self.stop_all_roll_audition(track);
             let base_midi = ((self.midi_base_octave + 1) * 12) + self.midi_chord_root as i32;
-            for m in self.roll_orchid.build_voicing(base_midi) {
+            for m in self.roll_orchid_notes(base_midi) {
                 self.send_cmd(TransportCmd::MidiAuditionNote { track, midi: m, on: true });
                 self.midi_audition_chord.push(m);
             }
@@ -1168,8 +1188,7 @@ impl FihhlabApp {
                                             if shift_held {
                                                 let rate = self.midi_arp_rate.max(1);
                                                 let pitches: Vec<u8> = self
-                                                    .orchid
-                                                    .build_voicing(pitch as i32)
+                                                    .roll_orchid_notes(pitch as i32)
                                                     .into_iter()
                                                     .map(|m| m.clamp(24, 108) as u8)
                                                     .collect();
@@ -1196,7 +1215,7 @@ impl FihhlabApp {
                                             } else if ctrl_held {
                                                 let gw = (self.midi_note_len.max(snap).max(4) as f32 * step_w - 2.0).max(6.0);
                                                 let gx0 = grid_rect.min.x + snapped as f32 * step_w + 1.0;
-                                                for cp in self.roll_orchid.build_voicing(pitch as i32) {
+                                                for cp in self.roll_orchid_notes(pitch as i32) {
                                                     if cp >= low_midi && cp <= high_midi {
                                                         let crow = (high_midi - cp) as usize;
                                                         let gy0 = grid_rect.min.y + crow as f32 * row_h + 1.0;
@@ -1368,11 +1387,10 @@ impl FihhlabApp {
                                                     self.midi_marquee_start = Some(pos);
                                                 }
                                             } else if shift_held {
-                                                // Shift+Click on ANY note -> places a 1-bar arpeggio of the active Orchid chord + voicing!
+                                                // Shift+Click on ANY note -> places a 1-bar arpeggio of the active Piano Roll chord + voicing!
                                                 let rate = self.midi_arp_rate.max(1);
                                                 let pitches: Vec<u8> = self
-                                                    .orchid
-                                                    .build_voicing(pitch as i32)
+                                                    .roll_orchid_notes(pitch as i32)
                                                     .into_iter()
                                                     .map(|m| m.clamp(24, 108) as u8)
                                                     .collect();
@@ -1401,11 +1419,11 @@ impl FihhlabApp {
                                                     self.send_cmd(TransportCmd::MidiAuditionNote { track: t, midi: pitch as i32, on: true });
                                                 }
                                             } else if ctrl_held {
-                                                // Ctrl+Click places active Orchid CHORD + voicing rooted on clicked note!
+                                                // Ctrl+Click places active Piano Roll CHORD + voicing rooted on clicked note!
                                                 let clen = self.midi_note_len.max(snap).max(4);
                                                 self.stop_all_roll_audition(t);
                                                 self.midi_selected_notes.clear();
-                                                for m in self.roll_orchid.build_voicing(pitch as i32) {
+                                                for m in self.roll_orchid_notes(pitch as i32) {
                                                     let p = m.clamp(24, 108) as u8;
                                                     self.send_cmd(TransportCmd::SetMidiClipNote {
                                                         clip_id,
