@@ -1650,11 +1650,12 @@ const ORCHID_PATS=[
   ['STAB', [1,0,0,0,0,0,1,0,0,1,0,0,0,0,1,0]],
 ];
 const orc={
-  on:false, base:2, ext:[false,false,false,false], voicing:0, mode:0, amount:0.35,
+  on:false, base:-1, ext:[false,false,false,false], voicing:0, mode:0, amount:0.35,
   arpDir:0, divIdx:1, patIdx:1, bassOn:true, hold:false,
   activeRoot:null, sounding:[], bassNote:null, timers:[], seqTimer:null, seqStep:0, arpLast:null,
   keyEls:new Map(),
 };
+function orchidHasChord(){ return orc.base>=0 || orc.ext.some(Boolean); }
 function sendBatch(offs, ons){
   const parts=[];
   if(offs.length) parts.push('off:'+offs.join(','));
@@ -1662,19 +1663,21 @@ function sendBatch(offs, ons){
   if(parts.length) send('notes_batch',{t:selTrack,p:parts.join('|')});
 }
 function orchidChordName(root){
+  if(!orchidHasChord()) return orc.activeRoot!==null ? NOTES[((root%12)+12)%12] : 'FREE';
   const r=NOTES[((root%12)+12)%12];
+  const base=orc.base>=0?orc.base:2;
   const [e6,em7,emaj7,e9]=orc.ext;
   let suf='';
-  if(orc.base===2){ // MAJ
+  if(base===2){ // MAJ
     if(e6&&em7) suf='13'; else if(e6&&emaj7) suf='maj13'; else if(em7&&emaj7) suf='11';
     else if(e6&&e9) suf='6/9'; else if(e6) suf='6'; else if(em7&&e9) suf='9';
     else if(em7) suf='7'; else if(emaj7&&e9) suf='maj9'; else if(emaj7) suf='maj7'; else if(e9) suf='add9';
-  } else if(orc.base===1){ // MIN
+  } else if(base===1){ // MIN
     if(e6&&em7) suf='m13'; else if(e6&&emaj7) suf='m(maj13)'; else if(em7&&emaj7) suf='m11';
     else if(e6&&e9) suf='m6/9'; else if(e6) suf='m6'; else if(em7&&e9) suf='m9';
     else if(em7) suf='m7'; else if(emaj7&&e9) suf='m(maj9)'; else if(emaj7) suf='m(maj7)';
     else if(e9) suf='m(add9)'; else suf='m';
-  } else if(orc.base===0){ // DIM
+  } else if(base===0){ // DIM
     if(emaj7) suf='dim(maj7)'; else if(e6&&em7) suf='m7b5(13)'; else if(e6) suf='dim7';
     else if(em7&&e9) suf='m9b5'; else if(em7) suf='m7b5'; else if(e9) suf='dim(add9)'; else suf='dim';
   } else { // SUS
@@ -1685,12 +1688,14 @@ function orchidChordName(root){
   return r+suf;
 }
 function orchidBuildNotes(root){
+  if(!orchidHasChord()) return [Math.max(36,Math.min(96,root))];
+  const base=orc.base>=0?orc.base:2;
   const [e6,em7,emaj7,e9]=orc.ext;
-  let ivs=orc.base===2?[0,4,7]:orc.base===1?[0,3,7]:orc.base===0?[0,3,6]:(e9&&!e6&&!em7&&!emaj7?[0,2,7]:[0,5,7]);
+  let ivs=base===2?[0,4,7]:base===1?[0,3,7]:base===0?[0,3,6]:(e9&&!e6&&!em7&&!emaj7?[0,2,7]:[0,5,7]);
   if(e6) ivs.push(9);
   if(em7) ivs.push(10);
   if(emaj7) ivs.push(11);
-  if(e9 && !(orc.base===3&&!e6&&!em7&&!emaj7)) ivs.push(14);
+  if(e9 && !(base===3&&!e6&&!em7&&!emaj7)) ivs.push(14);
   if(em7&&emaj7) ivs.push(17);
   let notes=[...new Set(ivs.map(iv=>Math.max(36,Math.min(96,root+iv))))].sort((a,b)=>a-b);
   const v=orc.voicing;
@@ -1742,7 +1747,7 @@ function orchidTrigger(root){
   orc.activeRoot=root;
   const notes=orchidBuildNotes(root);
   const ons=[];
-  if(orc.bassOn){ orc.bassNote=orchidBassMidi(root); ons.push(orc.bassNote); }
+  if(orc.bassOn && orchidHasChord()){ orc.bassNote=orchidBassMidi(root); ons.push(orc.bassNote); }
   const mode=orc.mode;
   const bpm=Math.max(40,Math.min(260,state?.bpm||120));
   if(mode===0){ // CHORD
@@ -2653,6 +2658,7 @@ window.orcStepVoicing=d=>{
   orchidRetriggerIfActive();
 };
 window.orcClearExt=()=>{
+  orc.base=-1;
   orc.ext=[false,false,false,false];
   renderOrchidControls();
   orchidRetriggerIfActive();
@@ -2665,10 +2671,10 @@ function renderOrchidControls(){
       const b=document.createElement('button');
       b.className='obtn'+(orc.base===idx?' type-on':'');
       b.textContent=lbl;
-      b.addEventListener('pointerdown',e=>{ e.preventDefault(); orc.base=idx; renderOrchidControls(); orchidRetriggerIfActive(); });
+      b.addEventListener('pointerdown',e=>{ e.preventDefault(); orc.base=(orc.base===idx?-1:idx); renderOrchidControls(); orchidRetriggerIfActive(); });
       g.appendChild(b);
     });
-    ['6','m7','M7','9'].forEach((lbl,idx)=>{
+    ['6','7','MAJ7','9'].forEach((lbl,idx)=>{
       const b=document.createElement('button');
       b.className='obtn'+(orc.ext[idx]?' ext-on':'');
       b.textContent=lbl;

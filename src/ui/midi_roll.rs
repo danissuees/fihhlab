@@ -2,6 +2,7 @@ use eframe::egui::{self, Color32, CornerRadius, FontId, Pos2, Rect, Sense, Strok
 use std::collections::BTreeMap;
 
 use crate::types::*;
+use super::orchid::OrchidBase;
 use super::{FihhlabApp, ScreenTab, TE_AMBER, TE_CORAL, TE_CYAN, TE_MINT, TE_OLED_BG, TE_ORANGE, TE_VIOLET, TRACK_COLORS};
 
 const NOTE_NAMES: [&str; 12] = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
@@ -346,6 +347,108 @@ impl FihhlabApp {
         }
     }
 
+    fn orchid_quality_short(&self) -> String {
+        let full = self.orchid.chord_name(60); // rooted at C
+        let suf = full.strip_prefix('C').unwrap_or(&full);
+        if suf.is_empty() {
+            "MAJ".to_string()
+        } else {
+            suf.to_uppercase()
+        }
+    }
+
+    fn draw_roll_orchid_matrix(&mut self, ui: &mut egui::Ui, track: usize, audition_on_click: bool) {
+        let mut changed = false;
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = Vec2::new(4.0, 3.0);
+            let cur_base = self.orchid.effective_base_or_maj();
+            let base_hints = ["Q", "W", "E", "T"];
+            for (bi, b) in OrchidBase::ALL.iter().enumerate() {
+                if self.te_pill_btn(ui, b.label(), cur_base == *b, TE_ORANGE, 38.0, 19.0)
+                    .on_hover_text(format!("Key: {}", base_hints[bi]))
+                    .clicked()
+                {
+                    self.orchid.base_locked = Some(*b);
+                    changed = true;
+                }
+            }
+            ui.separator();
+            let exts: [(&str, &str, bool, usize); 4] = [
+                ("6", "Z", self.orchid.ext_6_locked, 0),
+                ("7", "X", self.orchid.ext_m7_locked, 1),
+                ("MAJ7", "C", self.orchid.ext_maj7_locked, 2),
+                ("9", "B", self.orchid.ext_9_locked, 3),
+            ];
+            for (elbl, hint, on, idx) in exts {
+                let w = if elbl.len() >= 4 { 42.0 } else { 30.0 };
+                if self.te_pill_btn(ui, elbl, on, TE_CYAN, w, 19.0)
+                    .on_hover_text(format!("Key: {}", hint))
+                    .clicked()
+                {
+                    match idx {
+                        0 => self.orchid.ext_6_locked = !self.orchid.ext_6_locked,
+                        1 => self.orchid.ext_m7_locked = !self.orchid.ext_m7_locked,
+                        2 => self.orchid.ext_maj7_locked = !self.orchid.ext_maj7_locked,
+                        _ => self.orchid.ext_9_locked = !self.orchid.ext_9_locked,
+                    }
+                    changed = true;
+                }
+            }
+            if self.te_pill_btn(ui, "CLR", false, TE_CORAL, 32.0, 19.0)
+                .on_hover_text("Clear extensions (Key: D)")
+                .clicked()
+            {
+                self.orchid.ext_6_locked = false;
+                self.orchid.ext_m7_locked = false;
+                self.orchid.ext_maj7_locked = false;
+                self.orchid.ext_9_locked = false;
+                changed = true;
+            }
+            ui.separator();
+            if self.te_pill_btn(ui, "<", false, TE_AMBER, 20.0, 19.0)
+                .on_hover_text("Prev Voicing (Key: Y)")
+                .clicked()
+            {
+                self.orchid.voicing = if self.orchid.voicing == 0 { 8 } else { self.orchid.voicing - 1 };
+                changed = true;
+            }
+            ui.add_sized(
+                Vec2::new(50.0, 19.0),
+                egui::Label::new(
+                    egui::RichText::new(self.orchid.voicing_label())
+                        .monospace()
+                        .strong()
+                        .size(9.0)
+                        .color(TE_AMBER),
+                ),
+            );
+            if self.te_pill_btn(ui, ">", false, TE_AMBER, 20.0, 19.0)
+                .on_hover_text("Next Voicing (Key: U)")
+                .clicked()
+            {
+                self.orchid.voicing = (self.orchid.voicing + 1) % 9;
+                changed = true;
+            }
+            ui.separator();
+            let q_lbl = self.orchid_quality_short();
+            ui.label(
+                egui::RichText::new(q_lbl)
+                    .monospace()
+                    .strong()
+                    .size(10.0)
+                    .color(TE_VIOLET),
+            );
+        });
+        if changed && audition_on_click {
+            self.stop_all_roll_audition(track);
+            let base_midi = ((self.midi_base_octave + 1) * 12) + self.midi_chord_root as i32;
+            for m in self.orchid.build_voicing(base_midi) {
+                self.send_cmd(TransportCmd::MidiAuditionNote { track, midi: m, on: true });
+                self.midi_audition_chord.push(m);
+            }
+        }
+    }
+
     pub fn draw_midi_drawer(&mut self, ui: &mut egui::Ui, drawer_h: f32) {
         let th = self.theme();
         let track_count = self.telemetry.track_count.max(1);
@@ -426,11 +529,31 @@ impl FihhlabApp {
                 let total_steps = clip_bars * (MIDI_STEPS_PER_BAR as usize);
                 let is_auditioning = self.telemetry.midi_audition && self.telemetry.midi_audition_clip_id == Some(clip_id);
 
-                // Ctrl+Arrows: cycle chord type | Shift+Left/Right: cycle arp pattern | Shift+Up/Down: cycle arp rate | Ctrl+A: select all | Esc: clear
-                if !self.is_any_modal_open() {
-                    let (ctrl_next, ctrl_prev, shift_next, shift_prev, shift_up, shift_dn, ctrl_a, esc_pressed) = ui.input(|i| {
+                // Piano Roll Orchid keys (zero conflict with TRACKS 1-0 / R / V):
+                // Q W E T = DIM/MIN/MAJ/SUS | Z X C B = 6/7/MAJ7/9 | Y/U = Voicing | D = Clear | O = Toggle panel
+                if !self.is_any_modal_open() && !ui.ctx().egui_wants_keyboard_input() {
+                    let chords_open = self.midi_show_chords;
+                    let (ctrl_next, ctrl_prev, shift_next, shift_prev, shift_up, shift_dn, ctrl_a, esc_pressed, toggle_chords_key, orc_keys) = ui.input(|i| {
                         let c = i.modifiers.ctrl;
                         let s = i.modifiers.shift;
+                        let allow_orc = chords_open && !c && !i.modifiers.alt;
+                        let ok = if allow_orc {
+                            (
+                                i.key_pressed(egui::Key::Q),
+                                i.key_pressed(egui::Key::W),
+                                i.key_pressed(egui::Key::E),
+                                i.key_pressed(egui::Key::T),
+                                i.key_pressed(egui::Key::Z),
+                                i.key_pressed(egui::Key::X),
+                                i.key_pressed(egui::Key::C),
+                                i.key_pressed(egui::Key::B),
+                                i.key_pressed(egui::Key::Y),
+                                i.key_pressed(egui::Key::U),
+                                i.key_pressed(egui::Key::D),
+                            )
+                        } else {
+                            (false, false, false, false, false, false, false, false, false, false, false)
+                        };
                         (
                             c && (i.key_pressed(egui::Key::ArrowRight) || i.key_pressed(egui::Key::ArrowUp)),
                             c && (i.key_pressed(egui::Key::ArrowLeft) || i.key_pressed(egui::Key::ArrowDown)),
@@ -440,16 +563,50 @@ impl FihhlabApp {
                             s && !c && i.key_pressed(egui::Key::ArrowDown),
                             c && i.key_pressed(egui::Key::A),
                             i.key_pressed(egui::Key::Escape),
+                            !c && !s && !i.modifiers.alt && i.key_pressed(egui::Key::O),
+                            ok,
                         )
                     });
+                    if toggle_chords_key {
+                        self.midi_show_chords = !self.midi_show_chords;
+                    }
+                    if orc_keys.0 {
+                        self.orchid.base_locked = Some(OrchidBase::Dim);
+                    } else if orc_keys.1 {
+                        self.orchid.base_locked = Some(OrchidBase::Min);
+                    } else if orc_keys.2 {
+                        self.orchid.base_locked = Some(OrchidBase::Maj);
+                    } else if orc_keys.3 {
+                        self.orchid.base_locked = Some(OrchidBase::Sus);
+                    }
+                    if orc_keys.4 {
+                        self.orchid.ext_6_locked = !self.orchid.ext_6_locked;
+                    }
+                    if orc_keys.5 {
+                        self.orchid.ext_m7_locked = !self.orchid.ext_m7_locked;
+                    }
+                    if orc_keys.6 {
+                        self.orchid.ext_maj7_locked = !self.orchid.ext_maj7_locked;
+                    }
+                    if orc_keys.7 {
+                        self.orchid.ext_9_locked = !self.orchid.ext_9_locked;
+                    }
+                    if orc_keys.8 {
+                        self.orchid.voicing = if self.orchid.voicing == 0 { 8 } else { self.orchid.voicing - 1 };
+                    }
+                    if orc_keys.9 {
+                        self.orchid.voicing = (self.orchid.voicing + 1) % 9;
+                    }
+                    if orc_keys.10 {
+                        self.orchid.ext_6_locked = false;
+                        self.orchid.ext_m7_locked = false;
+                        self.orchid.ext_maj7_locked = false;
+                        self.orchid.ext_9_locked = false;
+                    }
                     if ctrl_next {
-                        self.midi_chord_type = (self.midi_chord_type + 1) % CHORD_DEFS.len();
+                        self.orchid.voicing = (self.orchid.voicing + 1) % 9;
                     } else if ctrl_prev {
-                        self.midi_chord_type = if self.midi_chord_type == 0 {
-                            CHORD_DEFS.len() - 1
-                        } else {
-                            self.midi_chord_type - 1
-                        };
+                        self.orchid.voicing = if self.orchid.voicing == 0 { 8 } else { self.orchid.voicing - 1 };
                     } else if shift_next {
                         self.midi_arp_mode = (self.midi_arp_mode + 1) % 4;
                     } else if shift_prev {
@@ -552,9 +709,9 @@ impl FihhlabApp {
 
                     ui.separator();
 
-                    let chord_lbl = format!("CHORDS · {}", CHORD_DEFS[self.midi_chord_type % CHORD_DEFS.len()].name);
-                    if self.te_pill_btn(ui, &chord_lbl, self.midi_show_chords, TE_VIOLET, 88.0, 20.0)
-                        .on_hover_text("Ctrl: Chord | Shift: Arp | Alt: Select")
+                    let chord_lbl = format!("CHORDS · {}", self.orchid_quality_short());
+                    if self.te_pill_btn(ui, &chord_lbl, self.midi_show_chords, TE_VIOLET, 96.0, 20.0)
+                        .on_hover_text("Toggle Chords (O) | Q W E T Type | Z X C B Ext | Y/U Voice")
                         .clicked()
                     {
                         self.midi_show_chords = !self.midi_show_chords;
@@ -619,7 +776,7 @@ impl FihhlabApp {
                                 if self.midi_chord_tab == 0 {
                                     ui.separator();
                                     ui.label(
-                                        egui::RichText::new("CTRL: CHORD  |  SHIFT: ARP  |  ALT: SELECT")
+                                        egui::RichText::new("Q W E T: TYPE · Z X C B: EXT · Y/U: VOICE · CTRL+CLICK: CHORD")
                                             .monospace()
                                             .size(8.5)
                                             .color(th.text_muted),
@@ -646,23 +803,7 @@ impl FihhlabApp {
                             ui.add_space(3.0);
 
                             if self.midi_chord_tab == 0 {
-                                ui.horizontal_wrapped(|ui| {
-                                    ui.spacing_mut().item_spacing = Vec2::new(3.0, 3.0);
-                                    for (ci, cdef) in CHORD_DEFS.iter().enumerate() {
-                                        let sel = self.midi_chord_type == ci;
-                                        let btn = self.te_pill_btn(ui, cdef.name, sel, TE_VIOLET, 40.0, 19.0);
-                                        if btn.is_pointer_button_down_on() && ui.input(|i| i.pointer.primary_pressed()) {
-                                            self.midi_chord_type = ci;
-                                            self.stop_all_roll_audition(t);
-                                            let base_midi = ((self.midi_base_octave + 1) * 12) + self.midi_chord_root as i32;
-                                            for &iv in cdef.intervals {
-                                                let m = (base_midi + iv).clamp(24, 108);
-                                                self.send_cmd(TransportCmd::MidiAuditionNote { track: t, midi: m, on: true });
-                                                self.midi_audition_chord.push(m);
-                                            }
-                                        }
-                                    }
-                                });
+                                self.draw_roll_orchid_matrix(ui, t, true);
                             } else if self.midi_chord_tab == 1 {
                                 ui.horizontal_wrapped(|ui| {
                                     ui.spacing_mut().item_spacing = Vec2::new(4.0, 3.0);
@@ -705,15 +846,8 @@ impl FihhlabApp {
                                     }
                                 });
                             } else {
-                                // Direct, intuitive ARP bar: pick Chord Type + Rate + Order + Octaves, then click ANY note on grid!
-                                ui.horizontal_wrapped(|ui| {
-                                    ui.spacing_mut().item_spacing = Vec2::new(3.0, 3.0);
-                                    for (ci, cdef) in CHORD_DEFS.iter().take(12).enumerate() {
-                                        if self.te_pill_btn(ui, cdef.name, self.midi_chord_type == ci, TE_VIOLET, 38.0, 18.0).clicked() {
-                                            self.midi_chord_type = ci;
-                                        }
-                                    }
-                                });
+                                // Orchid-style combinable chord + voicing matrix for ARP (1-4 Type, Q-R Ext, 5/6 Voice)
+                                self.draw_roll_orchid_matrix(ui, t, false);
                                 ui.add_space(3.0);
                                 ui.horizontal(|ui| {
                                     ui.spacing_mut().item_spacing.x = 4.0;
@@ -1033,11 +1167,11 @@ impl FihhlabApp {
 
                                             if shift_held {
                                                 let rate = self.midi_arp_rate.max(1);
-                                                let cdef = &CHORD_DEFS[self.midi_chord_type % CHORD_DEFS.len()];
-                                                let pitches: Vec<u8> = cdef
-                                                    .intervals
-                                                    .iter()
-                                                    .map(|&iv| (pitch as i32 + iv).clamp(24, 108) as u8)
+                                                let pitches: Vec<u8> = self
+                                                    .orchid
+                                                    .build_voicing(pitch as i32)
+                                                    .into_iter()
+                                                    .map(|m| m.clamp(24, 108) as u8)
                                                     .collect();
                                                 let seq = build_arp_sequence(&pitches, self.midi_arp_mode, self.midi_arp_octaves);
                                                 if !seq.is_empty() {
@@ -1060,11 +1194,9 @@ impl FihhlabApp {
                                                     }
                                                 }
                                             } else if ctrl_held {
-                                                let cdef = &CHORD_DEFS[self.midi_chord_type % CHORD_DEFS.len()];
                                                 let gw = (self.midi_note_len.max(snap).max(4) as f32 * step_w - 2.0).max(6.0);
                                                 let gx0 = grid_rect.min.x + snapped as f32 * step_w + 1.0;
-                                                for &iv in cdef.intervals {
-                                                    let cp = pitch as i32 + iv;
+                                                for cp in self.orchid.build_voicing(pitch as i32) {
                                                     if cp >= low_midi && cp <= high_midi {
                                                         let crow = (high_midi - cp) as usize;
                                                         let gy0 = grid_rect.min.y + crow as f32 * row_h + 1.0;
@@ -1236,13 +1368,13 @@ impl FihhlabApp {
                                                     self.midi_marquee_start = Some(pos);
                                                 }
                                             } else if shift_held {
-                                                // Shift+Click on ANY note -> places a 1-bar arpeggio of the selected chord rooted on that note!
+                                                // Shift+Click on ANY note -> places a 1-bar arpeggio of the active Orchid chord + voicing!
                                                 let rate = self.midi_arp_rate.max(1);
-                                                let cdef = &CHORD_DEFS[self.midi_chord_type % CHORD_DEFS.len()];
-                                                let pitches: Vec<u8> = cdef
-                                                    .intervals
-                                                    .iter()
-                                                    .map(|&iv| (pitch as i32 + iv).clamp(24, 108) as u8)
+                                                let pitches: Vec<u8> = self
+                                                    .orchid
+                                                    .build_voicing(pitch as i32)
+                                                    .into_iter()
+                                                    .map(|m| m.clamp(24, 108) as u8)
                                                     .collect();
                                                 let seq = build_arp_sequence(&pitches, self.midi_arp_mode, self.midi_arp_octaves);
                                                 if !seq.is_empty() {
@@ -1269,13 +1401,12 @@ impl FihhlabApp {
                                                     self.send_cmd(TransportCmd::MidiAuditionNote { track: t, midi: pitch as i32, on: true });
                                                 }
                                             } else if ctrl_held {
-                                                // Ctrl+Click places selected CHORD rooted on clicked note (never trims existing notes!)
-                                                let cdef = &CHORD_DEFS[self.midi_chord_type % CHORD_DEFS.len()];
+                                                // Ctrl+Click places active Orchid CHORD + voicing rooted on clicked note!
                                                 let clen = self.midi_note_len.max(snap).max(4);
                                                 self.stop_all_roll_audition(t);
                                                 self.midi_selected_notes.clear();
-                                                for &iv in cdef.intervals {
-                                                    let p = (pitch as i32 + iv).clamp(24, 108) as u8;
+                                                for m in self.orchid.build_voicing(pitch as i32) {
+                                                    let p = m.clamp(24, 108) as u8;
                                                     self.send_cmd(TransportCmd::SetMidiClipNote {
                                                         clip_id,
                                                         pitch: p,

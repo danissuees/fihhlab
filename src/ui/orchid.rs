@@ -215,8 +215,8 @@ pub const VOICING_NAMES: [&str; 9] = [
 
 pub struct OrchidState {
     pub enabled: bool,
-    // Latched (clicked) chord type & extensions
-    pub base_locked: OrchidBase,
+    // Latched (clicked) chord type & extensions (None = free note-by-note play!)
+    pub base_locked: Option<OrchidBase>,
     pub ext_6_locked: bool,
     pub ext_m7_locked: bool,
     pub ext_maj7_locked: bool,
@@ -257,7 +257,7 @@ impl Default for OrchidState {
     fn default() -> Self {
         Self {
             enabled: false,
-            base_locked: OrchidBase::Maj,
+            base_locked: None,
             ext_6_locked: false,
             ext_m7_locked: false,
             ext_maj7_locked: false,
@@ -293,8 +293,16 @@ impl Default for OrchidState {
 }
 
 impl OrchidState {
-    pub fn effective_base(&self) -> OrchidBase {
-        self.base_held.unwrap_or(self.base_locked)
+    pub fn effective_base(&self) -> Option<OrchidBase> {
+        self.base_held.or(self.base_locked)
+    }
+
+    pub fn effective_base_or_maj(&self) -> OrchidBase {
+        self.effective_base().unwrap_or(OrchidBase::Maj)
+    }
+
+    pub fn has_chord_active(&self) -> bool {
+        self.effective_base().is_some() || self.ext_mask() != 0
     }
 
     pub fn effective_exts(&self) -> (bool, bool, bool, bool) {
@@ -337,7 +345,7 @@ impl OrchidState {
             "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
         ];
         let root = NAMES[(root_midi.rem_euclid(12)) as usize];
-        let base = self.effective_base();
+        let base = self.effective_base_or_maj();
         let (e6, em7, emaj7, e9) = self.effective_exts();
 
         let suffix = match base {
@@ -392,7 +400,7 @@ impl OrchidState {
     }
 
     pub fn build_voicing(&self, root_midi: i32) -> Vec<i32> {
-        let base = self.effective_base();
+        let base = self.effective_base_or_maj();
         let (e6, em7, emaj7, e9) = self.effective_exts();
 
         let mut ivs: Vec<i32> = match base {
@@ -561,7 +569,7 @@ impl OrchidState {
 
         let sig = (
             root,
-            self.effective_base() as u8,
+            self.effective_base_or_maj() as u8,
             self.ext_mask(),
             self.voicing,
             self.bass_on,

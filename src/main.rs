@@ -273,6 +273,7 @@ fn main() -> eframe::Result<()> {
         synth_sync_gen: 1,
         track_names: default_track_names(),
         midi_clips: Vec::new(),
+        rec_midi_notes: Vec::new(),
         next_midi_clip_id: 0,
         last_created_midi_clip_id: None,
         midi_audition: false,

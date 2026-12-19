@@ -400,278 +400,590 @@ impl FihhlabApp {
         }
     }
 
-    fn draw_orchid_console(&mut self, ui: &mut egui::Ui, p: &egui::Painter, rect: Rect) {
-        let th = self.theme();
-        p.rect_filled(rect, 6.0, th.surface_alt);
-        p.rect_stroke(rect, 6.0, Stroke::new(1.2, th.panel_border), egui::StrokeKind::Inside);
+    /// Authentic Telepathic Instruments ORC-1 Orchid hardware deck:
+    /// Champagne-gold chassis + matte-black faceplate + yellow/red caps + OLED chord display +
+    /// 2x4 sculpted chord matrix + big Voicing wheel + 13-key all-matte-black keyboard + REC button.
+    fn draw_orchid_hardware_deck(&mut self, ui: &mut egui::Ui, p: &egui::Painter, rect: Rect) -> Option<i32> {
+        // 1. Outer champagne-gold hardware body
+        let gold_main = Color32::from_rgb(200, 172, 122);
+        let gold_edge = Color32::from_rgb(156, 128, 84);
+        let gold_slot = Color32::from_rgb(138, 112, 72);
+        let matte_black = Color32::from_rgb(16, 18, 22);
+        let matte_panel = Color32::from_rgb(23, 25, 30);
+        let yellow_cap = Color32::from_rgb(245, 184, 46);
+        let red_cap = Color32::from_rgb(234, 66, 52);
 
-        let inner = rect.shrink2(Vec2::new(8.0, 5.0));
-        let box_frame = egui::Frame::new()
-            .fill(th.panel)
-            .stroke(Stroke::new(1.0, th.panel_border))
-            .corner_radius(5.0)
-            .inner_margin(egui::Margin::symmetric(6, 4));
+        p.rect_filled(rect, 14.0, gold_main);
+        p.rect_stroke(rect, 14.0, Stroke::new(1.5, gold_edge), egui::StrokeKind::Inside);
 
-        ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| {
-            ui.columns(3, |cols| {
-                // COL 1: ORCHID 2x4 CHORD MATRIX (LEFT HAND: 1-4 / Q-R)
-                cols[0].allocate_ui(Vec2::new(cols[0].available_width(), inner.height()), |ui| {
-                    box_frame.show(ui, |ui| {
-                        ui.set_min_height((inner.height() - 10.0).max(36.0));
-                        let eff_base = self.orchid.effective_base();
-                        let (e6, em7, emaj7, e9) = self.orchid.effective_exts();
+        // Top subtle grille vents on the champagne bezel (left & right, just like ORC-1)
+        let bezel_top = 12.0;
+        for side in 0..2 {
+            let start_x = if side == 0 { rect.left() + 26.0 } else { rect.right() - 122.0 };
+            for g in 0..10 {
+                let gx = start_x + g as f32 * 9.0;
+                p.line_segment(
+                    [Pos2::new(gx, rect.top() + 3.5), Pos2::new(gx + 3.0, rect.top() + bezel_top - 2.5)],
+                    Stroke::new(1.5, gold_slot),
+                );
+            }
+        }
 
-                        ui.horizontal(|ui| {
-                            ui.label(egui::RichText::new("CHORD").monospace().size(8.5).strong().color(TE_ORANGE));
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                if Self::te_button(ui, "CLR [D]", false, th.text_muted).clicked() {
-                                    self.orchid.ext_6_locked = false;
-                                    self.orchid.ext_m7_locked = false;
-                                    self.orchid.ext_maj7_locked = false;
-                                    self.orchid.ext_9_locked = false;
-                                }
-                            });
-                        });
+        // 2. Inner matte-black faceplate
+        let face = Rect::from_min_max(
+            Pos2::new(rect.left() + 8.0, rect.top() + bezel_top),
+            Pos2::new(rect.right() - 8.0, rect.bottom() - 8.0),
+        );
+        p.rect_filled(face, 10.0, matte_black);
+        p.rect_stroke(face, 10.0, Stroke::new(1.2, Color32::from_rgb(42, 45, 52)), egui::StrokeKind::Inside);
 
-                        let btn_w = ((ui.available_width() - 12.0) / 4.0).max(32.0);
-                        let btn_h = ((ui.available_height() - 8.0) * 0.48).clamp(20.0, 32.0);
+        let top_h = (face.height() * 0.34).clamp(50.0, 74.0);
+        let top_bar = Rect::from_min_size(face.min, Vec2::new(face.width(), top_h));
+        let bot_deck = Rect::from_min_max(
+            Pos2::new(face.left() + 10.0, top_bar.bottom() + 4.0),
+            Pos2::new(face.right() - 10.0, face.bottom() - 8.0),
+        );
 
-                        // Row 1: DIM / MIN / MAJ / SUS (keys 1-4)
-                        ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = 4.0;
-                            for b in OrchidBase::ALL {
-                                let active = eff_base == b;
-                                let (r, resp) = ui.allocate_exact_size(Vec2::new(btn_w, btn_h), Sense::click());
-                                if resp.clicked() {
-                                    self.orchid.base_locked = b;
-                                }
-                                let bp = ui.painter_at(r);
-                                bp.rect_filled(
-                                    r,
-                                    4.0,
-                                    if active { TE_ORANGE } else { th.surface },
-                                );
-                                bp.rect_stroke(
-                                    r,
-                                    4.0,
-                                    Stroke::new(1.0, if active { Color32::WHITE } else { th.panel_border }),
-                                    egui::StrokeKind::Inside,
-                                );
-                                bp.text(
-                                    Pos2::new(r.center().x, r.center().y - 4.0),
-                                    egui::Align2::CENTER_CENTER,
-                                    b.label(),
-                                    egui::FontId::monospace(9.5),
-                                    if active { Color32::BLACK } else { th.text_primary },
-                                );
-                                bp.text(
-                                    Pos2::new(r.center().x, r.bottom() - 5.5),
-                                    egui::Align2::CENTER_CENTER,
-                                    b.key_hint(),
-                                    egui::FontId::monospace(7.5),
-                                    if active { Color32::from_rgb(30, 20, 15) } else { th.text_muted },
-                                );
-                            }
-                        });
+        // Subtle slope divider line between top control bar and lower deck
+        p.line_segment(
+            [Pos2::new(face.left() + 12.0, top_bar.bottom()), Pos2::new(face.right() - 12.0, top_bar.bottom())],
+            Stroke::new(1.0, Color32::from_rgb(34, 37, 44)),
+        );
 
-                        ui.add_space(3.0);
+        // Helper for Orchid hardware round cap buttons/encoders
+        let draw_cap = |ui: &mut egui::Ui, center: Pos2, radius: f32, cap_col: Color32, ring_col: Color32, title: &str, sub: &str, id_salt: &str| -> egui::Response {
+            let hit = Rect::from_center_size(center, Vec2::new(radius * 2.4, radius * 2.5 + 18.0));
+            let resp = ui.interact(hit, ui.scope_id().with(id_salt), Sense::click_and_drag());
+            let hp = ui.painter_at(hit.expand(8.0));
+            // Drop shadow
+            hp.circle_filled(Pos2::new(center.x + 1.5, center.y + 2.2), radius, Color32::from_rgba_unmultiplied(0, 0, 0, 140));
+            // Outer dark knob barrel
+            hp.circle_filled(center, radius, Color32::from_rgb(30, 33, 40));
+            hp.circle_stroke(center, radius, Stroke::new(1.2, ring_col), );
+            // Top colored cap
+            hp.circle_filled(center, radius * 0.72, cap_col);
+            hp.text(
+                Pos2::new(center.x, center.y + radius + 8.0),
+                egui::Align2::CENTER_CENTER,
+                title,
+                egui::FontId::monospace(8.0),
+                Color32::from_rgb(176, 180, 190),
+            );
+            if !sub.is_empty() {
+                hp.text(
+                    Pos2::new(center.x, center.y + radius + 17.0),
+                    egui::Align2::CENTER_CENTER,
+                    sub,
+                    egui::FontId::monospace(7.5),
+                    cap_col,
+                );
+            }
+            resp
+        };
 
-                        // Row 2: 6 / m7 / M7 / 9 (keys Q W E R)
-                        let exts: [(&str, &str, bool, usize); 4] = [
-                            ("6", "Q", e6, 0),
-                            ("m7", "W", em7, 1),
-                            ("M7", "E", emaj7, 2),
-                            ("9", "R", e9, 3),
-                        ];
-                        ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = 4.0;
-                            for (lbl, hint, active, idx) in exts {
-                                let (r, resp) = ui.allocate_exact_size(Vec2::new(btn_w, btn_h), Sense::click());
-                                if resp.clicked() {
-                                    match idx {
-                                        0 => self.orchid.ext_6_locked = !self.orchid.ext_6_locked,
-                                        1 => self.orchid.ext_m7_locked = !self.orchid.ext_m7_locked,
-                                        2 => self.orchid.ext_maj7_locked = !self.orchid.ext_maj7_locked,
-                                        _ => self.orchid.ext_9_locked = !self.orchid.ext_9_locked,
-                                    }
-                                }
-                                let bp = ui.painter_at(r);
-                                bp.rect_filled(
-                                    r,
-                                    4.0,
-                                    if active { TE_CYAN } else { th.surface },
-                                );
-                                bp.rect_stroke(
-                                    r,
-                                    4.0,
-                                    Stroke::new(1.0, if active { Color32::WHITE } else { th.panel_border }),
-                                    egui::StrokeKind::Inside,
-                                );
-                                bp.text(
-                                    Pos2::new(r.center().x, r.center().y - 4.0),
-                                    egui::Align2::CENTER_CENTER,
-                                    lbl,
-                                    egui::FontId::monospace(9.5),
-                                    if active { Color32::BLACK } else { th.text_primary },
-                                );
-                                bp.text(
-                                    Pos2::new(r.center().x, r.bottom() - 5.5),
-                                    egui::Align2::CENTER_CENTER,
-                                    hint,
-                                    egui::FontId::monospace(7.5),
-                                    if active { Color32::from_rgb(15, 28, 32) } else { th.text_muted },
-                                );
-                            }
-                        });
-                    });
-                });
+        // === TOP CONTROL BAR ===
+        let cy = top_bar.top() + top_bar.height() * 0.40;
+        let cap_r = (top_bar.height() * 0.22).clamp(10.0, 14.0);
+        let left_x0 = top_bar.left() + 34.0;
+        let spacing = ((top_bar.width() * 0.34) / 4.0).clamp(42.0, 68.0);
 
-                // COL 2: CHORD DISPLAY + VOICING DIAL + BASS / HOLD
-                cols[1].allocate_ui(Vec2::new(cols[1].available_width(), inner.height()), |ui| {
-                    box_frame.show(ui, |ui| {
-                        ui.set_min_height((inner.height() - 10.0).max(36.0));
-                        let root_for_lbl = self.orchid.active_root.unwrap_or((self.synth_octave + 1) * 12);
-                        let chord_txt = self.orchid.chord_name(root_for_lbl);
+        // Yellow cap 1: PERFORM (cycles CHORD/STRUM/SLOP/ARP/HARP/PAT)
+        let r_perf = draw_cap(
+            ui,
+            Pos2::new(left_x0, cy),
+            cap_r,
+            yellow_cap,
+            Color32::from_rgb(90, 74, 34),
+            "Perform",
+            self.orchid.mode.label(),
+            "orc_cap_perf",
+        );
+        if r_perf.clicked() {
+            self.orchid.mode = self.orchid.mode.next();
+            self.orchid.last_chord_sig = (-1, 0, 0, 0, false);
+        }
 
-                        ui.horizontal(|ui| {
-                            // Voicing Dial (drag vertically or scroll wheel)
-                            let mut v_norm = self.orchid.voicing as f32 / 8.0;
-                            let knob_sz = (inner.height() * 0.44).clamp(28.0, 42.0);
-                            if Self::modular_knob(ui, "VOICE", &mut v_norm, 0.0, TE_AMBER, knob_sz) {
-                                self.orchid.voicing = (v_norm * 8.0).round().clamp(0.0, 8.0) as u8;
-                            }
-                            if ui.rect_contains_pointer(inner) {
-                                let scroll_y: f32 = ui.ctx().input(|i| {
-                                    i.events
-                                        .iter()
-                                        .filter_map(|e| match e {
-                                            egui::Event::MouseWheel { delta, .. } => Some(delta.y),
-                                            _ => None,
-                                        })
-                                        .sum()
-                                });
-                                if scroll_y > 0.1 {
-                                    self.orchid.voicing = (self.orchid.voicing + 1) % 9;
-                                } else if scroll_y < -0.1 {
-                                    self.orchid.voicing = if self.orchid.voicing == 0 { 8 } else { self.orchid.voicing - 1 };
-                                }
-                            }
+        // Yellow cap 2: RATE / AMT (drag vertically for strum/slop/harp/gate, click for arp div)
+        let amt_sub = match self.orchid.mode {
+            OrchidMode::Arp => self.orchid.div.label().to_string(),
+            _ => format!("{}%", (self.orchid.amount * 100.0).round() as i32),
+        };
+        let r_amt = draw_cap(
+            ui,
+            Pos2::new(left_x0 + spacing, cy),
+            cap_r,
+            yellow_cap,
+            Color32::from_rgb(90, 74, 34),
+            if self.orchid.mode == OrchidMode::Arp { "Div" } else { "Amount" },
+            &amt_sub,
+            "orc_cap_amt",
+        );
+        if r_amt.dragged() {
+            let d = -r_amt.drag_delta().y / 90.0;
+            self.orchid.amount = (self.orchid.amount + d).clamp(0.0, 1.0);
+        } else if r_amt.clicked() && self.orchid.mode == OrchidMode::Arp {
+            self.orchid.div = self.orchid.div.next();
+        }
 
-                            ui.vertical(|ui| {
-                                ui.horizontal(|ui| {
-                                    ui.label(
-                                        egui::RichText::new(&chord_txt)
-                                            .monospace()
-                                            .size(14.0)
-                                            .strong()
-                                            .color(if self.orchid.active_root.is_some() { TE_ORANGE } else { th.text_primary }),
-                                    );
-                                    ui.label(
-                                        egui::RichText::new(self.orchid.voicing_label())
-                                            .monospace()
-                                            .size(9.5)
-                                            .strong()
-                                            .color(TE_AMBER),
-                                    );
-                                });
-                                ui.horizontal(|ui| {
-                                    if Self::te_button(ui, "<", false, TE_AMBER).clicked() {
-                                        self.orchid.voicing = if self.orchid.voicing == 0 { 8 } else { self.orchid.voicing - 1 };
-                                    }
-                                    if Self::te_button(ui, ">", false, TE_AMBER).clicked() {
-                                        self.orchid.voicing = (self.orchid.voicing + 1) % 9;
-                                    }
-                                    if Self::te_button(ui, "BASS", self.orchid.bass_on, TE_AMBER)
-                                        .on_hover_text("Root bass layer (Key: T)")
-                                        .clicked()
-                                    {
-                                        self.orchid.bass_on = !self.orchid.bass_on;
-                                    }
-                                    if Self::te_button(ui, "HOLD", self.orchid.hold, TE_MINT)
-                                        .on_hover_text("Latch chord (Key: Tab)")
-                                        .clicked()
-                                    {
-                                        self.orchid.hold = !self.orchid.hold;
-                                    }
-                                });
-                            });
-                        });
-                    });
-                });
+        // Yellow cap 3: DIR / PAT / CLR
+        let (dir_title, dir_sub) = match self.orchid.mode {
+            OrchidMode::Arp => ("Dir", self.orchid.arp_dir.label()),
+            OrchidMode::Pattern => ("Pattern", self.orchid.pattern.label()),
+            _ => ("Ext", "CLR"),
+        };
+        let r_dir = draw_cap(
+            ui,
+            Pos2::new(left_x0 + spacing * 2.0, cy),
+            cap_r,
+            yellow_cap,
+            Color32::from_rgb(90, 74, 34),
+            dir_title,
+            dir_sub,
+            "orc_cap_dir",
+        );
+        if r_dir.clicked() {
+            match self.orchid.mode {
+                OrchidMode::Arp => self.orchid.arp_dir = self.orchid.arp_dir.next(),
+                OrchidMode::Pattern => self.orchid.pattern = self.orchid.pattern.next(),
+                _ => {
+                    self.orchid.base_locked = None;
+                    self.orchid.ext_6_locked = false;
+                    self.orchid.ext_m7_locked = false;
+                    self.orchid.ext_maj7_locked = false;
+                    self.orchid.ext_9_locked = false;
+                }
+            }
+        }
 
-                // COL 3: PERFORMANCE MODES (CHORD / STRUM / SLOP / ARP / HARP / PAT)
-                cols[2].allocate_ui(Vec2::new(cols[2].available_width(), inner.height()), |ui| {
-                    box_frame.show(ui, |ui| {
-                        ui.set_min_height((inner.height() - 10.0).max(36.0));
-                        ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = 3.0;
-                            for m in OrchidMode::ALL {
-                                if Self::te_button(ui, m.label(), self.orchid.mode == m, TE_MINT).clicked() {
-                                    self.orchid.mode = m;
-                                    // Retrigger cleanly if holding a chord
-                                    self.orchid.last_chord_sig = (-1, 0, 0, 0, false);
-                                }
-                            }
-                        });
-                        ui.add_space(4.0);
-                        ui.horizontal(|ui| {
-                            match self.orchid.mode {
-                                OrchidMode::Chord => {
-                                    ui.label(
-                                        egui::RichText::new("SHIFT: MODE · 5/6: VOICING · T: BASS · TAB: HOLD")
-                                            .monospace()
-                                            .size(8.0)
-                                            .color(th.text_muted),
-                                    );
-                                }
-                                OrchidMode::Strum | OrchidMode::Slop | OrchidMode::Harp => {
-                                    let lbl = match self.orchid.mode {
-                                        OrchidMode::Strum => "STRUM",
-                                        OrchidMode::Slop => "SLOP",
-                                        _ => "SPEED",
-                                    };
-                                    ui.label(egui::RichText::new(lbl).monospace().size(9.0).color(TE_MINT));
-                                    ui.add(
-                                        egui::Slider::new(&mut self.orchid.amount, 0.0..=1.0)
-                                            .show_value(false),
-                                    );
-                                    ui.label(
-                                        egui::RichText::new(format!("{}%", (self.orchid.amount * 100.0).round() as i32))
-                                            .monospace()
-                                            .size(9.0)
-                                            .color(th.text_primary),
-                                    );
-                                }
-                                OrchidMode::Arp => {
-                                    if Self::te_button(ui, &format!("{} [A]", self.orchid.arp_dir.label()), true, TE_CYAN).clicked() {
-                                        self.orchid.arp_dir = self.orchid.arp_dir.next();
-                                    }
-                                    if Self::te_button(ui, &format!("{} [S]", self.orchid.div.label()), true, TE_AMBER).clicked() {
-                                        self.orchid.div = self.orchid.div.next();
-                                    }
-                                    ui.label(
-                                        egui::RichText::new(format!("{:.0} BPM", self.telemetry.bpm))
-                                            .monospace()
-                                            .size(9.0)
-                                            .color(th.text_muted),
-                                    );
-                                }
-                                OrchidMode::Pattern => {
-                                    if Self::te_button(ui, &format!("{} [A]", self.orchid.pattern.label()), true, TE_VIOLET).clicked() {
-                                        self.orchid.pattern = self.orchid.pattern.next();
-                                    }
-                                    ui.label(egui::RichText::new("GATE").monospace().size(8.5).color(th.text_muted));
-                                    ui.add(
-                                        egui::Slider::new(&mut self.orchid.amount, 0.0..=1.0)
-                                            .show_value(false),
-                                    );
-                                }
-                            }
-                        });
-                    });
-                });
+        // Dark cap 4: OCTAVE (click cycles / drag up-down)
+        let oct_sub = format!("O{}", self.synth_octave);
+        let r_oct = draw_cap(
+            ui,
+            Pos2::new(left_x0 + spacing * 3.0, cy),
+            cap_r,
+            Color32::from_rgb(48, 52, 60),
+            Color32::from_rgb(80, 84, 96),
+            "Key",
+            &oct_sub,
+            "orc_cap_oct",
+        );
+        if r_oct.clicked() {
+            self.synth_octave = if self.synth_octave >= 6 { 2 } else { self.synth_octave + 1 };
+        }
+
+        // === CENTER OLED CHORD DISPLAY (Bold Crisp White like ORC-1) ===
+        let oled_w = (top_bar.width() * 0.22).clamp(115.0, 195.0);
+        let oled_r = Rect::from_center_size(
+            Pos2::new(top_bar.center().x - 8.0, top_bar.center().y),
+            Vec2::new(oled_w, top_bar.height() - 10.0),
+        );
+        p.rect_filled(oled_r, 6.0, Color32::from_rgb(7, 8, 10));
+        p.rect_stroke(oled_r, 6.0, Stroke::new(1.0, Color32::from_rgb(38, 42, 50)), egui::StrokeKind::Inside);
+
+        let chord_txt = if self.orchid.has_chord_active() {
+            let root_for_lbl = self.orchid.active_root.unwrap_or((self.synth_octave + 1) * 12);
+            self.orchid.chord_name(root_for_lbl).to_uppercase()
+        } else {
+            let held: Vec<String> = self
+                .poly_notes_down
+                .iter()
+                .enumerate()
+                .filter(|(_, d)| **d)
+                .take(4)
+                .map(|(m, _)| Self::note_with_octave(m as i32))
+                .collect();
+            if held.is_empty() {
+                "FREE".to_string()
+            } else {
+                held.join(" ")
+            }
+        };
+        p.text(
+            Pos2::new(oled_r.center().x, oled_r.center().y - 6.0),
+            egui::Align2::CENTER_CENTER,
+            chord_txt,
+            egui::FontId::monospace(if self.orchid.has_chord_active() { 21.0 } else { 15.0 }),
+            Color32::WHITE,
+        );
+        p.text(
+            Pos2::new(oled_r.center().x, oled_r.bottom() - 9.0),
+            egui::Align2::CENTER_CENTER,
+            if self.orchid.has_chord_active() {
+                format!("{} · {}", self.orchid.voicing_label(), self.orchid.mode.label())
+            } else {
+                format!("FREE PLAY · OCT {}", self.synth_octave)
+            },
+            egui::FontId::monospace(8.5),
+            Color32::from_rgb(200, 172, 122),
+        );
+
+        // === RIGHT CONTROL CAPS (RED BASS + REC + HOLD + BPM + Orchid wordmark) ===
+        let right_x0 = oled_r.right() + 34.0;
+        let r_spacing = ((top_bar.right() - right_x0 - 52.0) / 3.0).clamp(44.0, 70.0);
+
+        // Iconic Red-capped BASS toggle
+        let r_bass = draw_cap(
+            ui,
+            Pos2::new(right_x0, cy),
+            cap_r,
+            if self.orchid.bass_on { red_cap } else { Color32::from_rgb(76, 36, 36) },
+            if self.orchid.bass_on { Color32::from_rgb(255, 130, 120) } else { Color32::from_rgb(65, 42, 42) },
+            "Bass",
+            if self.orchid.bass_on { "ON" } else { "OFF" },
+            "orc_cap_bass",
+        );
+        if r_bass.clicked() {
+            self.orchid.bass_on = !self.orchid.bass_on;
+        }
+
+        // Dedicated REC button right on the Orchid hardware bar!
+        let is_rec = self.telemetry.is_recording || self.telemetry.count_in_beat > 0;
+        let r_rec = draw_cap(
+            ui,
+            Pos2::new(right_x0 + r_spacing, cy),
+            cap_r,
+            if is_rec { Color32::from_rgb(255, 58, 68) } else { Color32::from_rgb(44, 46, 52) },
+            if is_rec { Color32::WHITE } else { Color32::from_rgb(160, 54, 58) },
+            "Rec",
+            if is_rec { "● REC" } else { "ARM" },
+            "orc_cap_rec",
+        );
+        if r_rec.clicked() {
+            let _ = self.cmd_tx.push(TransportCmd::RecordToggle);
+        }
+
+        // HOLD / Latch cap
+        let r_hold = draw_cap(
+            ui,
+            Pos2::new(right_x0 + r_spacing * 2.0, cy),
+            cap_r,
+            if self.orchid.hold { TE_MINT } else { Color32::from_rgb(44, 48, 56) },
+            if self.orchid.hold { Color32::WHITE } else { Color32::from_rgb(74, 78, 88) },
+            "Hold",
+            if self.orchid.hold { "LATCH" } else { "OFF" },
+            "orc_cap_hold",
+        );
+        if r_hold.clicked() {
+            self.orchid.hold = !self.orchid.hold;
+        }
+
+        // BPM readout + Orchid wordmark
+        p.text(
+            Pos2::new(top_bar.right() - 18.0, top_bar.top() + 17.0),
+            egui::Align2::RIGHT_CENTER,
+            "Orchid",
+            egui::FontId::proportional(13.0),
+            Color32::from_rgb(228, 224, 214),
+        );
+        p.text(
+            Pos2::new(top_bar.right() - 18.0, top_bar.bottom() - 12.0),
+            egui::Align2::RIGHT_CENTER,
+            format!("{:.0} BPM", self.telemetry.bpm),
+            egui::FontId::monospace(8.5),
+            Color32::from_rgb(145, 150, 162),
+        );
+
+        // === BOTTOM HARDWARE DECK (SIDE-BY-SIDE: 2x4 MATRIX | VOICING WHEEL | 13-KEY MATTE-BLACK PIANO) ===
+        let deck_w = bot_deck.width();
+        let left_w = (deck_w * 0.35).clamp(180.0, 320.0);
+        let mid_w = (deck_w * 0.14).clamp(76.0, 128.0);
+        let right_w = (deck_w - left_w - mid_w - 16.0).max(200.0);
+
+        let mat_rect = Rect::from_min_size(bot_deck.min, Vec2::new(left_w, bot_deck.height()));
+        let wheel_rect = Rect::from_min_size(
+            Pos2::new(mat_rect.right() + 8.0, bot_deck.top()),
+            Vec2::new(mid_w, bot_deck.height()),
+        );
+        let kb_rect = Rect::from_min_size(
+            Pos2::new(wheel_rect.right() + 8.0, bot_deck.top()),
+            Vec2::new(right_w, bot_deck.height()),
+        );
+
+        // --- LEFT: 2x4 MATTE-BLACK SCULPTED CHORD MATRIX ---
+        let eff_base = self.orchid.effective_base();
+        let (e6, em7, emaj7, e9) = self.orchid.effective_exts();
+        let pad_gap = 6.0;
+        let pad_w = ((mat_rect.width() - pad_gap * 3.0) / 4.0).max(28.0);
+        let pad_h = ((mat_rect.height() - 34.0 - pad_gap) * 0.5).clamp(24.0, 56.0);
+        let row1_y = mat_rect.top() + 14.0;
+        let row2_y = row1_y + pad_h + pad_gap;
+
+        // Top row: Dim / Min / Maj / Sus (keys 1-4) with sculpted circular dish (click toggles lock on/off!)
+        for (i, b) in OrchidBase::ALL.iter().enumerate() {
+            let x = mat_rect.left() + i as f32 * (pad_w + pad_gap);
+            let r = Rect::from_min_size(Pos2::new(x, row1_y), Vec2::new(pad_w, pad_h));
+            let active = eff_base == Some(*b);
+            let resp = ui.interact(r, ui.scope_id().with(("orc_hw_base", i)), Sense::click());
+            if resp.clicked() {
+                self.orchid.base_locked = if self.orchid.base_locked == Some(*b) {
+                    None
+                } else {
+                    Some(*b)
+                };
+            }
+            // Label above keycap (like ORC-1)
+            p.text(
+                Pos2::new(r.center().x, r.top() - 7.0),
+                egui::Align2::CENTER_CENTER,
+                b.label(),
+                egui::FontId::monospace(8.5),
+                if active { TE_ORANGE } else { Color32::from_rgb(165, 170, 180) },
+            );
+            // Sculpted matte-black keycap + recessed circular dimple
+            p.rect_filled(r.translate(Vec2::new(0.0, 2.0)), 6.0, Color32::from_rgba_unmultiplied(0, 0, 0, 150));
+            p.rect_filled(r, 6.0, if active { Color32::from_rgb(38, 28, 22) } else { matte_panel });
+            p.rect_stroke(
+                r,
+                6.0,
+                Stroke::new(if active { 1.8 } else { 1.0 }, if active { TE_ORANGE } else { Color32::from_rgb(50, 54, 64) }),
+                egui::StrokeKind::Inside,
+            );
+            let dish_r = (pad_w.min(pad_h) * 0.30).clamp(6.0, 15.0);
+            p.circle_filled(r.center(), dish_r, if active { TE_ORANGE } else { Color32::from_rgb(16, 18, 22) });
+            p.circle_stroke(
+                r.center(),
+                dish_r,
+                Stroke::new(1.0, if active { Color32::WHITE } else { Color32::from_rgb(44, 48, 56) }),
+            );
+            p.text(
+                r.center(),
+                egui::Align2::CENTER_CENTER,
+                b.key_hint(),
+                egui::FontId::monospace(8.5),
+                if active { Color32::BLACK } else { Color32::from_rgb(130, 136, 148) },
+            );
+        }
+
+        // Bottom row: 6 / 7 / MAJ7 / 9 (keys Q W E R) flat tactile square keycaps
+        let exts: [(&str, &str, bool, usize); 4] = [
+            ("6", "Q", e6, 0),
+            ("7", "W", em7, 1),
+            ("MAJ7", "E", emaj7, 2),
+            ("9", "R", e9, 3),
+        ];
+        for (i, (lbl, hint, active, idx)) in exts.iter().enumerate() {
+            let x = mat_rect.left() + i as f32 * (pad_w + pad_gap);
+            let r = Rect::from_min_size(Pos2::new(x, row2_y), Vec2::new(pad_w, pad_h));
+            let resp = ui.interact(r, ui.scope_id().with(("orc_hw_ext", *idx)), Sense::click());
+            if resp.clicked() {
+                match *idx {
+                    0 => self.orchid.ext_6_locked = !self.orchid.ext_6_locked,
+                    1 => self.orchid.ext_m7_locked = !self.orchid.ext_m7_locked,
+                    2 => self.orchid.ext_maj7_locked = !self.orchid.ext_maj7_locked,
+                    _ => self.orchid.ext_9_locked = !self.orchid.ext_9_locked,
+                }
+            }
+            p.rect_filled(r.translate(Vec2::new(0.0, 2.0)), 6.0, Color32::from_rgba_unmultiplied(0, 0, 0, 150));
+            p.rect_filled(r, 6.0, if *active { Color32::from_rgb(20, 36, 44) } else { matte_panel });
+            p.rect_stroke(
+                r,
+                6.0,
+                Stroke::new(if *active { 1.8 } else { 1.0 }, if *active { TE_CYAN } else { Color32::from_rgb(50, 54, 64) }),
+                egui::StrokeKind::Inside,
+            );
+            p.text(
+                r.center(),
+                egui::Align2::CENTER_CENTER,
+                *hint,
+                egui::FontId::monospace(9.0),
+                if *active { TE_CYAN } else { Color32::from_rgb(130, 136, 148) },
+            );
+            // Label underneath keycap (like ORC-1)
+            p.text(
+                Pos2::new(r.center().x, r.bottom() + 9.0),
+                egui::Align2::CENTER_CENTER,
+                *lbl,
+                egui::FontId::monospace(8.5),
+                if *active { TE_CYAN } else { Color32::from_rgb(165, 170, 180) },
+            );
+        }
+
+        // --- CENTER: BIG KNURLED MATTE-BLACK VOICING DIAL ---
+        let wheel_r = (wheel_rect.width().min(wheel_rect.height() * 0.54) * 0.42).clamp(18.0, 32.0);
+        let wheel_c = Pos2::new(wheel_rect.center().x, wheel_rect.top() + wheel_r + 12.0);
+        let wheel_hit = Rect::from_center_size(wheel_c, Vec2::splat(wheel_r * 2.2));
+        let w_resp = ui.interact(wheel_hit, ui.scope_id().with("orc_hw_voicing_wheel"), Sense::click_and_drag());
+        if w_resp.dragged() {
+            let delta = -w_resp.drag_delta().y;
+            if delta > 6.0 {
+                self.orchid.voicing = (self.orchid.voicing + 1) % 9;
+            } else if delta < -6.0 {
+                self.orchid.voicing = if self.orchid.voicing == 0 { 8 } else { self.orchid.voicing - 1 };
+            }
+        } else if w_resp.clicked() {
+            self.orchid.voicing = (self.orchid.voicing + 1) % 9;
+        }
+        if ui.rect_contains_pointer(wheel_rect) {
+            let scroll_y: f32 = ui.ctx().input(|i| {
+                i.events
+                    .iter()
+                    .filter_map(|e| match e {
+                        egui::Event::MouseWheel { delta, .. } => Some(delta.y),
+                        _ => None,
+                    })
+                    .sum()
             });
-        });
+            if scroll_y > 0.1 {
+                self.orchid.voicing = (self.orchid.voicing + 1) % 9;
+            } else if scroll_y < -0.1 {
+                self.orchid.voicing = if self.orchid.voicing == 0 { 8 } else { self.orchid.voicing - 1 };
+            }
+        }
+        p.circle_filled(Pos2::new(wheel_c.x + 2.0, wheel_c.y + 3.0), wheel_r, Color32::from_rgba_unmultiplied(0, 0, 0, 170));
+        p.circle_filled(wheel_c, wheel_r, Color32::from_rgb(24, 26, 32));
+        p.circle_stroke(wheel_c, wheel_r, Stroke::new(2.0, Color32::from_rgb(68, 72, 84)));
+        // Indicator line on voicing dial
+        let angle = -2.35 + (self.orchid.voicing as f32 / 8.0) * 4.70;
+        let tip = Pos2::new(
+            wheel_c.x + angle.sin() * (wheel_r - 5.0),
+            wheel_c.y - angle.cos() * (wheel_r - 5.0),
+        );
+        p.line_segment([wheel_c, tip], Stroke::new(2.2, gold_main));
+        p.circle_filled(wheel_c, 3.5, Color32::from_rgb(42, 46, 54));
+        p.text(
+            Pos2::new(wheel_c.x, wheel_c.y + wheel_r + 11.0),
+            egui::Align2::CENTER_CENTER,
+            "VOICING",
+            egui::FontId::monospace(8.5),
+            Color32::from_rgb(185, 190, 200),
+        );
+        p.text(
+            Pos2::new(wheel_c.x, wheel_c.y + wheel_r + 22.0),
+            egui::Align2::CENTER_CENTER,
+            format!("{} [5/6]", self.orchid.voicing_label()),
+            egui::FontId::monospace(8.0),
+            gold_main,
+        );
+
+        // --- RIGHT: ICONIC ALL-MATTE-BLACK 13-KEY ORCHID KEYBOARD (C..C+1) ---
+        let kb_resp = ui.interact(kb_rect, ui.scope_id().with("orc_hw_kb"), Sense::click_and_drag());
+        let base_c = (self.synth_octave + 1) * 12;
+        const W_SEMI: [i32; 8] = [0, 2, 4, 5, 7, 9, 11, 12];
+        const W_HINT: [&str; 8] = ["C", "V", "B", "N", "M", ",", ".", "/"];
+        const B_SPEC: [(usize, i32, &str); 5] = [
+            (0, 1, "F"),
+            (1, 3, "G"),
+            (3, 6, "J"),
+            (4, 8, "K"),
+            (5, 10, "L"),
+        ];
+
+        let gap = 3.0;
+        let wk_w = ((kb_rect.width() - gap * 7.0) / 8.0).max(16.0);
+        let bk_w = wk_w * 0.60;
+        let bk_h = kb_rect.height() * 0.56;
+
+        let mut mouse_hit: Option<i32> = None;
+        if kb_resp.is_pointer_button_down_on() {
+            if let Some(pos) = kb_resp.interact_pointer_pos() {
+                if kb_rect.contains(pos) {
+                    for &(wi, semi, _) in &B_SPEC {
+                        let xc = kb_rect.left() + (wi as f32 + 1.0) * (wk_w + gap) - gap * 0.5;
+                        let br = Rect::from_min_size(Pos2::new(xc - bk_w * 0.5, kb_rect.top()), Vec2::new(bk_w, bk_h));
+                        if br.contains(pos) {
+                            mouse_hit = Some(base_c + semi);
+                            break;
+                        }
+                    }
+                    if mouse_hit.is_none() {
+                        let idx = (((pos.x - kb_rect.left()) / (wk_w + gap)).floor() as usize).min(7);
+                        mouse_hit = Some(base_c + W_SEMI[idx]);
+                    }
+                }
+            }
+        }
+
+        // Draw 8 matte-charcoal natural keys
+        for (idx, &semi) in W_SEMI.iter().enumerate() {
+            let midi = (base_c + semi).clamp(0, 127);
+            let x = kb_rect.left() + idx as f32 * (wk_w + gap);
+            let kr = Rect::from_min_size(Pos2::new(x, kb_rect.top()), Vec2::new(wk_w, kb_rect.height()));
+            let is_root = self.orchid.active_root == Some(midi);
+            let is_bass = self.orchid.bass_note == Some(midi);
+            let is_tone = self.poly_notes_down[midi as usize];
+
+            let fill = if is_root {
+                TE_ORANGE
+            } else if is_bass {
+                TE_AMBER
+            } else if is_tone {
+                TE_MINT
+            } else {
+                Color32::from_rgb(28, 30, 36)
+            };
+            p.rect_filled(kr, 4.0, fill);
+            p.rect_stroke(
+                kr,
+                4.0,
+                Stroke::new(1.0, if is_root || is_tone { Color32::WHITE } else { Color32::from_rgb(48, 52, 62) }),
+                egui::StrokeKind::Inside,
+            );
+            // Bottom matte bevel
+            let lip = Rect::from_min_max(
+                Pos2::new(kr.left() + 2.0, kr.bottom() - 6.0),
+                Pos2::new(kr.right() - 2.0, kr.bottom() - 2.0),
+            );
+            p.rect_filled(lip, 2.0, Color32::from_rgba_unmultiplied(0, 0, 0, 55));
+            p.text(
+                Pos2::new(kr.center().x, kr.bottom() - 22.0),
+                egui::Align2::CENTER_CENTER,
+                Self::note_name(midi),
+                egui::FontId::monospace(9.0),
+                if is_root || is_tone || is_bass { Color32::BLACK } else { Color32::from_rgb(172, 178, 190) },
+            );
+            p.text(
+                Pos2::new(kr.center().x, kr.bottom() - 10.0),
+                egui::Align2::CENTER_CENTER,
+                W_HINT[idx],
+                egui::FontId::monospace(8.0),
+                if is_root || is_tone || is_bass { Color32::from_rgb(20, 20, 20) } else { Color32::from_rgb(104, 110, 122) },
+            );
+        }
+
+        // Draw 5 glossy obsidian sharp keys
+        for &(wi, semi, hint) in &B_SPEC {
+            let midi = (base_c + semi).clamp(0, 127);
+            let xc = kb_rect.left() + (wi as f32 + 1.0) * (wk_w + gap) - gap * 0.5;
+            let br = Rect::from_min_size(Pos2::new(xc - bk_w * 0.5, kb_rect.top()), Vec2::new(bk_w, bk_h));
+            let is_root = self.orchid.active_root == Some(midi);
+            let is_bass = self.orchid.bass_note == Some(midi);
+            let is_tone = self.poly_notes_down[midi as usize];
+
+            p.rect_filled(br.translate(Vec2::new(1.5, 3.0)), 4.0, Color32::from_rgba_unmultiplied(0, 0, 0, 165));
+            p.rect_filled(
+                br,
+                4.0,
+                if is_root {
+                    TE_ORANGE
+                } else if is_bass {
+                    TE_AMBER
+                } else if is_tone {
+                    TE_MINT
+                } else {
+                    Color32::from_rgb(11, 12, 15)
+                },
+            );
+            // Glossy top-left sheen
+            p.line_segment(
+                [Pos2::new(br.left() + 3.0, br.top() + 4.0), Pos2::new(br.left() + 3.0, br.bottom() - 10.0)],
+                Stroke::new(1.2, Color32::from_rgba_unmultiplied(255, 255, 255, 35)),
+            );
+            p.rect_stroke(
+                br,
+                4.0,
+                Stroke::new(1.0, if is_root || is_tone { Color32::WHITE } else { Color32::from_rgb(56, 60, 72) }),
+                egui::StrokeKind::Inside,
+            );
+            p.text(
+                Pos2::new(br.center().x, br.bottom() - 12.0),
+                egui::Align2::CENTER_CENTER,
+                hint,
+                egui::FontId::monospace(8.0),
+                if is_root || is_tone || is_bass { Color32::BLACK } else { Color32::from_rgb(155, 160, 172) },
+            );
+        }
+
+        mouse_hit
     }
 
     fn draw_real_piano_keybed(
@@ -1129,7 +1441,9 @@ impl FihhlabApp {
                     ];
                     for &(k, semi) in &ORCHID_PIANO {
                         if i.key_down(k) {
-                            orchid_kb_root = Some((base_c + semi).clamp(36, 96));
+                            let m = (base_c + semi).clamp(36, 96);
+                            orchid_kb_root = Some(m);
+                            next_poly_down[m as usize] = true;
                         }
                     }
                 } else {
@@ -1245,13 +1559,17 @@ impl FihhlabApp {
                 let center_display = if is_omni_strum {
                     format!("{}{}", Self::note_name(self.chord_root), self.chord_quality.label())
                 } else if orchid_active {
-                    let r = self.orchid.active_root.unwrap_or((self.synth_octave + 1) * 12);
-                    format!(
-                        "{} · {} · {}",
-                        self.orchid.chord_name(r),
-                        self.orchid.voicing_label(),
-                        self.orchid.mode.label()
-                    )
+                    if self.orchid.has_chord_active() {
+                        let r = self.orchid.active_root.unwrap_or((self.synth_octave + 1) * 12);
+                        format!(
+                            "{} · {} · {}",
+                            self.orchid.chord_name(r),
+                            self.orchid.voicing_label(),
+                            self.orchid.mode.label()
+                        )
+                    } else {
+                        format!("ORCHID FREE · OCT {}", self.synth_octave)
+                    }
                 } else {
                     let active_names: Vec<String> = self
                         .poly_notes_down
@@ -1970,25 +2288,7 @@ impl FihhlabApp {
                     ui.add_space(5.0);
                     let area_rect = ui.available_rect_before_wrap();
                     if self.orchid.enabled {
-                        let orc_h = (area_rect.height() * 0.42)
-                            .min((area_rect.height() - 56.0).max(48.0))
-                            .clamp(68.0, 118.0);
-                        let orc_rect = Rect::from_min_size(area_rect.min, Vec2::new(area_rect.width(), orc_h));
-                        let kb_rect = Rect::from_min_max(
-                            Pos2::new(area_rect.left(), orc_rect.bottom() + 6.0),
-                            area_rect.max,
-                        );
-                        self.draw_orchid_console(ui, &p, orc_rect);
-                        orchid_mouse_root = self.draw_real_piano_keybed(
-                            ui,
-                            &p,
-                            kb_rect,
-                            TE_CYAN,
-                            &mut next_poly_down,
-                            true,
-                            self.orchid.active_root,
-                            self.orchid.bass_note,
-                        );
+                        orchid_mouse_root = self.draw_orchid_hardware_deck(ui, &p, area_rect);
                     } else {
                         let _ = self.draw_real_piano_keybed(
                             ui,
@@ -2051,17 +2351,7 @@ impl FihhlabApp {
                     );
 
                     if self.orchid.enabled {
-                        self.draw_orchid_console(ui, &p, mod_rect);
-                        orchid_mouse_root = self.draw_real_piano_keybed(
-                            ui,
-                            &p,
-                            kb_rect,
-                            TE_VIOLET,
-                            &mut next_poly_down,
-                            true,
-                            self.orchid.active_root,
-                            self.orchid.bass_note,
-                        );
+                        orchid_mouse_root = self.draw_orchid_hardware_deck(ui, &p, rack_rect);
                     } else {
                     // Panel modular con laterales de nogal (wood cheeks)
                     let cheek_w = 10.0;
@@ -2643,19 +2933,51 @@ impl FihhlabApp {
                 self.synth_sustain = sustain_now;
                 let _ = self.cmd_tx.push(TransportCmd::SetSynthSustain(sustain_now));
             }
-            let pressed_root = orchid_mouse_root.or(orchid_kb_root);
-            let (ons, offs) = self.orchid.update(pressed_root, self.telemetry.bpm);
-            for m in offs {
-                if (0..128).contains(&m) {
-                    self.poly_notes_down[m as usize] = false;
+            if self.orchid.has_chord_active() {
+                let pressed_root = orchid_mouse_root.or(orchid_kb_root);
+                let (ons, offs) = self.orchid.update(pressed_root, self.telemetry.bpm);
+                for m in offs {
+                    if (0..128).contains(&m) {
+                        self.poly_notes_down[m as usize] = false;
+                    }
+                    let _ = self.cmd_tx.push(TransportCmd::SynthNoteOff(m));
                 }
-                let _ = self.cmd_tx.push(TransportCmd::SynthNoteOff(m));
-            }
-            for m in ons {
-                if (0..128).contains(&m) {
-                    self.poly_notes_down[m as usize] = true;
+                for m in ons {
+                    if (0..128).contains(&m) {
+                        self.poly_notes_down[m as usize] = true;
+                    }
+                    let _ = self.cmd_tx.push(TransportCmd::SynthNoteOn(m));
                 }
-                let _ = self.cmd_tx.push(TransportCmd::SynthNoteOn(m));
+            } else {
+                // No chord buttons held/locked -> free polyphonic note-by-note play on the 13-key Orchid keyboard!
+                if self.orchid.active_root.is_some()
+                    || !self.orchid.sounding_notes.is_empty()
+                    || self.orchid.bass_note.is_some()
+                {
+                    let mut offs = Vec::new();
+                    self.orchid.release_all(&mut offs);
+                    for m in offs {
+                        if (0..128).contains(&m) {
+                            self.poly_notes_down[m as usize] = false;
+                        }
+                        let _ = self.cmd_tx.push(TransportCmd::SynthNoteOff(m));
+                    }
+                }
+                if let Some(m) = orchid_mouse_root {
+                    if (0..128).contains(&m) {
+                        next_poly_down[m as usize] = true;
+                    }
+                }
+                for m in 0..128usize {
+                    if next_poly_down[m] != self.poly_notes_down[m] {
+                        self.poly_notes_down[m] = next_poly_down[m];
+                        if next_poly_down[m] {
+                            let _ = self.cmd_tx.push(TransportCmd::SynthNoteOn(m as i32));
+                        } else {
+                            let _ = self.cmd_tx.push(TransportCmd::SynthNoteOff(m as i32));
+                        }
+                    }
+                }
             }
         } else {
             let sustain_now = self.synth_sustain_latched || shift_down;

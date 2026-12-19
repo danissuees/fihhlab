@@ -1,16 +1,10 @@
-### Novedades en fihhlab v0.7.0
+### Novedades en fihhlab v0.7.1
 
-- **Modo Orchid en Synths:** nuevo motor de acordes para todos los instrumentos de piano, modulares y bajos (manteniendo Omnichord y OP-1 intactos). Incluye matriz de acordes (`DIM`, `MIN`, `MAJ`, `SUS` + extensiones combinables `6`, `m7`, `M7`, `9`), dial de 9 voicings (`CLOSE` a `WIDE`), capa automática de bajo (`BASS`), `HOLD`, piano de 13 teclas (`C` a `C`) y 6 modos de ejecución (`CHORD`, `STRUM`, `SLOP`, `ARP`, `HARP` y `PAT`).
-- **Nuevo instrumento `BASS LAB`:** teclado dedicado con 16 bajos distintos basados en 8 motores DSP propios (808 sub, 808 saturado, drill glide, P-Bass, Jazz Bass, Picked, Slap & Pop, contrabajo acústico, DX7 Lately Bass, House Donk FM, Reese, Moog Sub y Dubstep Wobble), con botón `MONO / POLY`.
-- **Loops ilimitados:** se eliminaron los límites cortos de repeticiones en clips de batería, MIDI y audio para poder extender loops a lo largo de toda la canción.
-- **Nuevas automatizaciones:**
-  - Automatización de **volumen del Tape Master (`VOL`)**, aplicada tanto en reproducción como al exportar.
-  - Automatización de **parámetros de plugins VST** directamente desde cada pista, con selector de slot y parámetro.
-- **Mejoras en Remote (teléfono / tablet):** rediseño visual completo, soporte táctil del modo **Orchid** con envío en lote de baja latencia, soporte para `BASS LAB` / `MONO-POLY`, y corrección de audio y sincronización al tocar synths desde el teléfono.
-- **Correcciones:**
-  - El paneo manual y automatizado ahora se aplica después de la cadena de VSTs (post-insert), evitando que los plugins regresen la pista al centro.
-  - Guardado `.fihh` más completo: ahora también persiste la ganancia del tape master, presets por banco de batería, configuración de metrónomo/count-in, presets de efectos y las nuevas curvas de automatización (`VOL` master y `VST`), manteniendo compatibilidad con proyectos anteriores.
+- **Rediseño visual del modo Orchid:** nueva interfaz fiel al Orchid ORC-1 con chasis champagne, panel negro mate, tapas amarillas y rojas, pantalla OLED central, rueda de `VOICING`, teclado negro mate de 13 teclas (`C` a `C`) y botón dedicado de **`REC`** directo en la consola.
+- **Modo libre (`FREE PLAY`) en Orchid (PC y Remote):** los botones de acordes ya no quedan bloqueados por defecto; puedes tocar nota por nota o acordes manuales libremente, y los acordes de Orchid se activan solo al mantener presionados `1-4` / `Q-R` o al fijarlos con clic (volver a dar clic los desbloquea).
+- **Grabación MIDI real sin encimar clips:** al grabar desde `SYNTH`, Remote o teclado MIDI externo sobre un track `MIDI`, ya no se crea un clip de audio encima del MIDI; las notas se graban directo como notas MIDI editables dentro del clip.
+- **Matriz tipo Orchid en el Piano Roll (`CHORD` y `ARP`):** soporte para combinar tipo base + extensiones (`6`, `7`, `MAJ7`, `9`) y voicing al colocar acordes (`Ctrl + click`) o arpegios (`Shift + click`), usando teclas libres (`O` para abrir/cerrar, `Q W E T` tipo, `Z X C B` extensiones, `Y / U` voicing, `D` limpiar) sin chocar con los números `1-0` ni `R` de `TRACKS`.
 
 ### Instalación
-- **Windows:** descarga y ejecuta `fihhlab-setup.exe` (o usa el ejecutable portable `fihhlab-windows-x86_64.exe`). Si ya tienes `0.6.7` o `0.6.8`, puedes actualizar directo desde la app.
-- **Linux:** descarga `fihhlab-linux-x86_64` o ejecuta el script `install_linux.sh`.
+- **Windows:** actualiza directo desde la app o descarga `fihhlab-setup.exe` / `fihhlab-windows-x86_64.exe`.
+- **Linux:** actualiza desde la app, descarga `fihhlab-linux-x86_64` o ejecuta `install_linux.sh`.

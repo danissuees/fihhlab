@@ -117,6 +117,7 @@ pub struct FihhlabEngine {
     pub synth_sync_gen: u64,
     pub track_names: [String; MAX_TRACKS],
     pub midi_clips: Vec<MidiClip>,
+    pub rec_midi_notes: Vec<(usize, usize, u8, usize)>,
     pub next_midi_clip_id: usize,
     pub last_created_midi_clip_id: Option<usize>,
     pub midi_audition: bool,
@@ -512,9 +513,131 @@ impl FihhlabEngine {
         }
     }
 
+    fn record_midi_note_on(&mut self, midi: i32) {
+        if !self.is_recording {
+            return;
+        }
+        let pitch = midi.clamp(24, 108) as u8;
+        let spb = self.samples_per_bar().max(16);
+        let step_samples = (spb / MIDI_STEPS_PER_BAR as usize).max(1);
+        let global_step = self.playhead / step_samples;
+        let cur_bar = global_step / MIDI_STEPS_PER_BAR as usize;
+
+        for t in 0..self.track_count {
+            if !self.armed_tracks[t] || self.track_roles[t] != TrackRole::Midi {
+                continue;
+            }
+            // Reuse existing MIDI clip covering cur_bar, or create a non-overlapping 4-bar clip
+            let clip_id = if let Some(existing_id) = self
+                .midi_clips
+                .iter()
+                .find(|c| c.track == t && cur_bar >= c.start_bar && cur_bar < c.start_bar + c.length_bars)
+                .map(|c| c.id)
+            {
+                existing_id
+            } else {
+                let len = self.clamp_bar_clip_resize_without_overlap(t, cur_bar, 4, None, None);
+                let id = self.next_midi_clip_id;
+                self.next_midi_clip_id += 1;
+                let name = self.next_free_midi_clip_name();
+                self.midi_clips.push(MidiClip {
+                    id,
+                    name,
+                    track: t,
+                    start_bar: cur_bar,
+                    length_bars: len.max(1),
+                    repeats: 1,
+                    notes: Vec::new(),
+                });
+                self.last_created_midi_clip_id = Some(id);
+                self.telem_snapshot_dirty = true;
+                id
+            };
+            self.rec_midi_notes.retain(|&(rt, rcid, rp, _)| !(rt == t && rcid == clip_id && rp == pitch));
+            self.rec_midi_notes.push((t, clip_id, pitch, global_step));
+        }
+    }
+
+    fn record_midi_note_off(&mut self, midi: i32) {
+        if self.rec_midi_notes.is_empty() {
+            return;
+        }
+        let pitch = midi.clamp(24, 108) as u8;
+        let spb = self.samples_per_bar().max(16);
+        let step_samples = (spb / MIDI_STEPS_PER_BAR as usize).max(1);
+        let cur_global_step = self.playhead / step_samples;
+
+        let mut remaining = Vec::with_capacity(self.rec_midi_notes.len());
+        let mut changed = false;
+        for (t, clip_id, p, start_gs) in self.rec_midi_notes.drain(..) {
+            if p == pitch {
+                if let Some(mc) = self.midi_clips.iter_mut().find(|c| c.id == clip_id && c.track == t) {
+                    let clip_base = mc.start_bar * MIDI_STEPS_PER_BAR as usize;
+                    let max_steps = mc.total_steps() as usize;
+                    if start_gs >= clip_base && start_gs < clip_base + max_steps {
+                        let rel_start = (start_gs - clip_base) as u16;
+                        let dur = cur_global_step.saturating_sub(start_gs).max(1);
+                        let len_steps = dur.min(max_steps - rel_start as usize).max(1) as u16;
+                        if !mc.notes.iter().any(|n| n.pitch == p && n.start_step == rel_start) {
+                            mc.notes.push(MidiNote {
+                                pitch: p,
+                                start_step: rel_start,
+                                len_steps,
+                                velocity: 108,
+                            });
+                            changed = true;
+                        }
+                    }
+                }
+            } else {
+                remaining.push((t, clip_id, p, start_gs));
+            }
+        }
+        self.rec_midi_notes = remaining;
+        if changed {
+            self.dirty = true;
+            self.telem_snapshot_dirty = true;
+        }
+    }
+
+    fn flush_recorded_midi_notes(&mut self) {
+        if self.rec_midi_notes.is_empty() {
+            return;
+        }
+        let spb = self.samples_per_bar().max(16);
+        let step_samples = (spb / MIDI_STEPS_PER_BAR as usize).max(1);
+        let cur_global_step = self.playhead / step_samples;
+        let mut changed = false;
+        for (t, clip_id, p, start_gs) in self.rec_midi_notes.drain(..) {
+            if let Some(mc) = self.midi_clips.iter_mut().find(|c| c.id == clip_id && c.track == t) {
+                let clip_base = mc.start_bar * MIDI_STEPS_PER_BAR as usize;
+                let max_steps = mc.total_steps() as usize;
+                if start_gs >= clip_base && start_gs < clip_base + max_steps {
+                    let rel_start = (start_gs - clip_base) as u16;
+                    let dur = cur_global_step.saturating_sub(start_gs).max(1);
+                    let len_steps = dur.min(max_steps - rel_start as usize).max(1) as u16;
+                    if !mc.notes.iter().any(|n| n.pitch == p && n.start_step == rel_start) {
+                        mc.notes.push(MidiNote {
+                            pitch: p,
+                            start_step: rel_start,
+                            len_steps,
+                            velocity: 108,
+                        });
+                        changed = true;
+                    }
+                }
+            }
+        }
+        if changed {
+            self.dirty = true;
+            self.telem_snapshot_dirty = true;
+        }
+    }
+
     fn push_recorded_clip(
         tracks: &mut [Vec<f32>],
         armed_tracks: [bool; MAX_TRACKS],
+        track_roles: &[TrackRole; MAX_TRACKS],
         active_track: usize,
         rec_start_sample: &mut Option<usize>,
         next_clip_id: &mut usize,
@@ -537,10 +660,13 @@ impl FihhlabEngine {
                 let final_end = (start_s + final_len).min(MAX_SAMPLES);
 
                 let mut targets: Vec<usize> = (0..MAX_TRACKS)
-                    .filter(|&t| armed_tracks[t] && t < tracks.len())
+                    .filter(|&t| armed_tracks[t] && t < tracks.len() && track_roles[t] != TrackRole::Midi)
                     .collect();
                 if targets.is_empty() {
-                    targets.push(active_track.min(tracks.len().saturating_sub(1)));
+                    let act = active_track.min(tracks.len().saturating_sub(1));
+                    if track_roles[act] != TrackRole::Midi {
+                        targets.push(act);
+                    }
                 }
 
                 for rec_t in targets {
@@ -2648,6 +2774,7 @@ impl FihhlabEngine {
                         Self::push_recorded_clip(
                             &mut self.tracks,
                             self.armed_tracks,
+                            &self.track_roles,
                             self.active_track,
                             &mut self.rec_start_sample,
                             &mut self.next_clip_id,
@@ -2657,6 +2784,7 @@ impl FihhlabEngine {
                             spb,
                             ph,
                         );
+                        self.flush_recorded_midi_notes();
                     }
                     if !self.is_playing && !self.is_recording && self.count_in_samples_left == 0 {
                         let target = if self.loop_enabled { loop_start } else { 0 };
@@ -2682,6 +2810,7 @@ impl FihhlabEngine {
                             Self::push_recorded_clip(
                                 &mut self.tracks,
                                 self.armed_tracks,
+                                &self.track_roles,
                                 self.active_track,
                                 &mut self.rec_start_sample,
                                 &mut self.next_clip_id,
@@ -2691,6 +2820,7 @@ impl FihhlabEngine {
                                 spb,
                                 ph,
                             );
+                            self.flush_recorded_midi_notes();
                         }
                         self.is_recording = false;
                         self.is_playing = false;
@@ -2730,6 +2860,7 @@ impl FihhlabEngine {
                         Self::push_recorded_clip(
                             &mut self.tracks,
                             self.armed_tracks,
+                            &self.track_roles,
                             self.active_track,
                             &mut self.rec_start_sample,
                             &mut self.next_clip_id,
@@ -2739,6 +2870,7 @@ impl FihhlabEngine {
                             spb,
                             ph,
                         );
+                        self.flush_recorded_midi_notes();
                     }
                     let (loop_start, _) = self.loop_sample_bounds();
                     self.is_playing = false;
@@ -2799,6 +2931,7 @@ impl FihhlabEngine {
                             Self::push_recorded_clip(
                                 &mut self.tracks,
                                 self.armed_tracks,
+                                &self.track_roles,
                                 self.active_track,
                                 &mut self.rec_start_sample,
                                 &mut self.next_clip_id,
@@ -2808,6 +2941,7 @@ impl FihhlabEngine {
                                 spb,
                                 ph,
                             );
+                            self.flush_recorded_midi_notes();
                         }
                         self.armed_tracks = [false; MAX_TRACKS];
                         self.armed_track = None;
@@ -2834,6 +2968,7 @@ impl FihhlabEngine {
                         Self::push_recorded_clip(
                             &mut self.tracks,
                             prev,
+                            &self.track_roles,
                             self.active_track,
                             &mut self.rec_start_sample,
                             &mut self.next_clip_id,
@@ -2843,6 +2978,7 @@ impl FihhlabEngine {
                             spb,
                             ph,
                         );
+                        self.flush_recorded_midi_notes();
                         self.is_recording = false;
                         self.count_in_samples_left = 0;
                     }
@@ -3078,8 +3214,14 @@ impl FihhlabEngine {
                     self.synth.string_envs[s] = 1.0;
                 }
                 TransportCmd::SetSynthEngine(eng) => self.synth.set_engine(eng),
-                TransportCmd::SynthNoteOn(midi) => self.synth.note_on(midi),
-                TransportCmd::SynthNoteOff(midi) => self.synth.note_off(midi),
+                TransportCmd::SynthNoteOn(midi) => {
+                    self.synth.note_on(midi);
+                    self.record_midi_note_on(midi);
+                }
+                TransportCmd::SynthNoteOff(midi) => {
+                    self.synth.note_off(midi);
+                    self.record_midi_note_off(midi);
+                }
                 TransportCmd::SetSynthSustain(down) => self.synth.set_sustain(down),
                 TransportCmd::SetTrackSynth {
                     track,
@@ -4062,10 +4204,12 @@ impl FihhlabEngine {
                         self.drums.trigger_voice(voice, v);
                     } else {
                         self.synth.note_on(note as i32);
+                        self.record_midi_note_on(note as i32);
                     }
                 }
                 MidiRtEvent::NoteOff { note } => {
                     self.synth.note_off(note as i32);
+                    self.record_midi_note_off(note as i32);
                 }
                 MidiRtEvent::Sustain { down } => {
                     self.synth.set_sustain(down);
@@ -4076,6 +4220,7 @@ impl FihhlabEngine {
                         self.drum_audition = false;
                     }
                     MidiBindTarget::Stop if pressed => {
+                        self.flush_recorded_midi_notes();
                         self.is_playing = false;
                         self.is_recording = false;
                         self.count_in_samples_left = 0;
@@ -4554,7 +4699,7 @@ impl FihhlabEngine {
                     let bucket = write_pos / PEAK_BUCKET_SIZE;
                     let mut wrote_any = false;
                     for rec_t in 0..self.track_count {
-                        if !self.armed_tracks[rec_t] {
+                        if !self.armed_tracks[rec_t] || self.track_roles[rec_t] == TrackRole::Midi {
                             continue;
                         }
                         let val = if self.overdub_mode {
@@ -4605,6 +4750,7 @@ impl FihhlabEngine {
                             Self::push_recorded_clip(
                                 &mut self.tracks,
                                 self.armed_tracks,
+                                &self.track_roles,
                                 self.active_track,
                                 &mut self.rec_start_sample,
                                 &mut self.next_clip_id,
@@ -4614,6 +4760,7 @@ impl FihhlabEngine {
                                 spb_bar,
                                 ph,
                             );
+                            self.flush_recorded_midi_notes();
                             self.playhead = loop_start;
                             self.playhead_f64 = loop_start as f64;
                             self.is_recording = false;
@@ -4624,6 +4771,7 @@ impl FihhlabEngine {
                             Self::push_recorded_clip(
                                 &mut self.tracks,
                                 self.armed_tracks,
+                                &self.track_roles,
                                 self.active_track,
                                 &mut self.rec_start_sample,
                                 &mut self.next_clip_id,
@@ -4633,6 +4781,7 @@ impl FihhlabEngine {
                                 spb_bar,
                                 ph,
                             );
+                            self.flush_recorded_midi_notes();
                             self.playhead = loop_start;
                             self.playhead_f64 = loop_start as f64;
                             self.rec_start_sample = Some(loop_start);
@@ -4647,6 +4796,7 @@ impl FihhlabEngine {
                             Self::push_recorded_clip(
                                 &mut self.tracks,
                                 self.armed_tracks,
+                                &self.track_roles,
                                 self.active_track,
                                 &mut self.rec_start_sample,
                                 &mut self.next_clip_id,
@@ -4656,6 +4806,7 @@ impl FihhlabEngine {
                                 spb_bar,
                                 ph,
                             );
+                            self.flush_recorded_midi_notes();
                             self.telem_snapshot_dirty = true;
                         }
                         self.playhead = MAX_SAMPLES - 1;
