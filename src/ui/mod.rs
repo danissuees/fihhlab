@@ -356,6 +356,7 @@ pub struct FihhlabApp {
     pub synth_noise: f32,
     pub poly_notes_down: [bool; 128],
     pub orchid: orchid::OrchidState,
+    pub roll_orchid: orchid::OrchidState,
     pub synth_reso: f32,
     pub synth_mod_rate: f32,
     pub synth_mod_depth: f32,

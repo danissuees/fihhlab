@@ -348,7 +348,7 @@ impl FihhlabApp {
     }
 
     fn orchid_quality_short(&self) -> String {
-        let full = self.orchid.chord_name(60); // rooted at C
+        let full = self.roll_orchid.chord_name(60); // rooted at C
         let suf = full.strip_prefix('C').unwrap_or(&full);
         if suf.is_empty() {
             "MAJ".to_string()
@@ -361,23 +361,23 @@ impl FihhlabApp {
         let mut changed = false;
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = Vec2::new(4.0, 3.0);
-            let cur_base = self.orchid.effective_base_or_maj();
+            let cur_base = self.roll_orchid.effective_base_or_maj();
             let base_hints = ["Q", "W", "E", "T"];
             for (bi, b) in OrchidBase::ALL.iter().enumerate() {
                 if self.te_pill_btn(ui, b.label(), cur_base == *b, TE_ORANGE, 38.0, 19.0)
                     .on_hover_text(format!("Key: {}", base_hints[bi]))
                     .clicked()
                 {
-                    self.orchid.base_locked = Some(*b);
+                    self.roll_orchid.base_locked = Some(*b);
                     changed = true;
                 }
             }
             ui.separator();
             let exts: [(&str, &str, bool, usize); 4] = [
-                ("6", "Z", self.orchid.ext_6_locked, 0),
-                ("7", "X", self.orchid.ext_m7_locked, 1),
-                ("MAJ7", "C", self.orchid.ext_maj7_locked, 2),
-                ("9", "B", self.orchid.ext_9_locked, 3),
+                ("6", "Z", self.roll_orchid.ext_6_locked, 0),
+                ("7", "X", self.roll_orchid.ext_m7_locked, 1),
+                ("MAJ7", "C", self.roll_orchid.ext_maj7_locked, 2),
+                ("9", "B", self.roll_orchid.ext_9_locked, 3),
             ];
             for (elbl, hint, on, idx) in exts {
                 let w = if elbl.len() >= 4 { 42.0 } else { 30.0 };
@@ -386,10 +386,10 @@ impl FihhlabApp {
                     .clicked()
                 {
                     match idx {
-                        0 => self.orchid.ext_6_locked = !self.orchid.ext_6_locked,
-                        1 => self.orchid.ext_m7_locked = !self.orchid.ext_m7_locked,
-                        2 => self.orchid.ext_maj7_locked = !self.orchid.ext_maj7_locked,
-                        _ => self.orchid.ext_9_locked = !self.orchid.ext_9_locked,
+                        0 => self.roll_orchid.ext_6_locked = !self.roll_orchid.ext_6_locked,
+                        1 => self.roll_orchid.ext_m7_locked = !self.roll_orchid.ext_m7_locked,
+                        2 => self.roll_orchid.ext_maj7_locked = !self.roll_orchid.ext_maj7_locked,
+                        _ => self.roll_orchid.ext_9_locked = !self.roll_orchid.ext_9_locked,
                     }
                     changed = true;
                 }
@@ -398,10 +398,10 @@ impl FihhlabApp {
                 .on_hover_text("Clear extensions (Key: D)")
                 .clicked()
             {
-                self.orchid.ext_6_locked = false;
-                self.orchid.ext_m7_locked = false;
-                self.orchid.ext_maj7_locked = false;
-                self.orchid.ext_9_locked = false;
+                self.roll_orchid.ext_6_locked = false;
+                self.roll_orchid.ext_m7_locked = false;
+                self.roll_orchid.ext_maj7_locked = false;
+                self.roll_orchid.ext_9_locked = false;
                 changed = true;
             }
             ui.separator();
@@ -409,13 +409,13 @@ impl FihhlabApp {
                 .on_hover_text("Prev Voicing (Key: Y)")
                 .clicked()
             {
-                self.orchid.voicing = if self.orchid.voicing == 0 { 8 } else { self.orchid.voicing - 1 };
+                self.roll_orchid.voicing = if self.roll_orchid.voicing == 0 { 8 } else { self.roll_orchid.voicing - 1 };
                 changed = true;
             }
             ui.add_sized(
                 Vec2::new(50.0, 19.0),
                 egui::Label::new(
-                    egui::RichText::new(self.orchid.voicing_label())
+                    egui::RichText::new(self.roll_orchid.voicing_label())
                         .monospace()
                         .strong()
                         .size(9.0)
@@ -426,7 +426,7 @@ impl FihhlabApp {
                 .on_hover_text("Next Voicing (Key: U)")
                 .clicked()
             {
-                self.orchid.voicing = (self.orchid.voicing + 1) % 9;
+                self.roll_orchid.voicing = (self.roll_orchid.voicing + 1) % 9;
                 changed = true;
             }
             ui.separator();
@@ -442,7 +442,7 @@ impl FihhlabApp {
         if changed && audition_on_click {
             self.stop_all_roll_audition(track);
             let base_midi = ((self.midi_base_octave + 1) * 12) + self.midi_chord_root as i32;
-            for m in self.orchid.build_voicing(base_midi) {
+            for m in self.roll_orchid.build_voicing(base_midi) {
                 self.send_cmd(TransportCmd::MidiAuditionNote { track, midi: m, on: true });
                 self.midi_audition_chord.push(m);
             }
@@ -571,42 +571,42 @@ impl FihhlabApp {
                         self.midi_show_chords = !self.midi_show_chords;
                     }
                     if orc_keys.0 {
-                        self.orchid.base_locked = Some(OrchidBase::Dim);
+                        self.roll_orchid.base_locked = Some(OrchidBase::Dim);
                     } else if orc_keys.1 {
-                        self.orchid.base_locked = Some(OrchidBase::Min);
+                        self.roll_orchid.base_locked = Some(OrchidBase::Min);
                     } else if orc_keys.2 {
-                        self.orchid.base_locked = Some(OrchidBase::Maj);
+                        self.roll_orchid.base_locked = Some(OrchidBase::Maj);
                     } else if orc_keys.3 {
-                        self.orchid.base_locked = Some(OrchidBase::Sus);
+                        self.roll_orchid.base_locked = Some(OrchidBase::Sus);
                     }
                     if orc_keys.4 {
-                        self.orchid.ext_6_locked = !self.orchid.ext_6_locked;
+                        self.roll_orchid.ext_6_locked = !self.roll_orchid.ext_6_locked;
                     }
                     if orc_keys.5 {
-                        self.orchid.ext_m7_locked = !self.orchid.ext_m7_locked;
+                        self.roll_orchid.ext_m7_locked = !self.roll_orchid.ext_m7_locked;
                     }
                     if orc_keys.6 {
-                        self.orchid.ext_maj7_locked = !self.orchid.ext_maj7_locked;
+                        self.roll_orchid.ext_maj7_locked = !self.roll_orchid.ext_maj7_locked;
                     }
                     if orc_keys.7 {
-                        self.orchid.ext_9_locked = !self.orchid.ext_9_locked;
+                        self.roll_orchid.ext_9_locked = !self.roll_orchid.ext_9_locked;
                     }
                     if orc_keys.8 {
-                        self.orchid.voicing = if self.orchid.voicing == 0 { 8 } else { self.orchid.voicing - 1 };
+                        self.roll_orchid.voicing = if self.roll_orchid.voicing == 0 { 8 } else { self.roll_orchid.voicing - 1 };
                     }
                     if orc_keys.9 {
-                        self.orchid.voicing = (self.orchid.voicing + 1) % 9;
+                        self.roll_orchid.voicing = (self.roll_orchid.voicing + 1) % 9;
                     }
                     if orc_keys.10 {
-                        self.orchid.ext_6_locked = false;
-                        self.orchid.ext_m7_locked = false;
-                        self.orchid.ext_maj7_locked = false;
-                        self.orchid.ext_9_locked = false;
+                        self.roll_orchid.ext_6_locked = false;
+                        self.roll_orchid.ext_m7_locked = false;
+                        self.roll_orchid.ext_maj7_locked = false;
+                        self.roll_orchid.ext_9_locked = false;
                     }
                     if ctrl_next {
-                        self.orchid.voicing = (self.orchid.voicing + 1) % 9;
+                        self.roll_orchid.voicing = (self.roll_orchid.voicing + 1) % 9;
                     } else if ctrl_prev {
-                        self.orchid.voicing = if self.orchid.voicing == 0 { 8 } else { self.orchid.voicing - 1 };
+                        self.roll_orchid.voicing = if self.roll_orchid.voicing == 0 { 8 } else { self.roll_orchid.voicing - 1 };
                     } else if shift_next {
                         self.midi_arp_mode = (self.midi_arp_mode + 1) % 4;
                     } else if shift_prev {
@@ -1196,7 +1196,7 @@ impl FihhlabApp {
                                             } else if ctrl_held {
                                                 let gw = (self.midi_note_len.max(snap).max(4) as f32 * step_w - 2.0).max(6.0);
                                                 let gx0 = grid_rect.min.x + snapped as f32 * step_w + 1.0;
-                                                for cp in self.orchid.build_voicing(pitch as i32) {
+                                                for cp in self.roll_orchid.build_voicing(pitch as i32) {
                                                     if cp >= low_midi && cp <= high_midi {
                                                         let crow = (high_midi - cp) as usize;
                                                         let gy0 = grid_rect.min.y + crow as f32 * row_h + 1.0;
@@ -1405,7 +1405,7 @@ impl FihhlabApp {
                                                 let clen = self.midi_note_len.max(snap).max(4);
                                                 self.stop_all_roll_audition(t);
                                                 self.midi_selected_notes.clear();
-                                                for m in self.orchid.build_voicing(pitch as i32) {
+                                                for m in self.roll_orchid.build_voicing(pitch as i32) {
                                                     let p = m.clamp(24, 108) as u8;
                                                     self.send_cmd(TransportCmd::SetMidiClipNote {
                                                         clip_id,

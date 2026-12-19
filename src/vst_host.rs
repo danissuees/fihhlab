@@ -2379,7 +2379,7 @@ impl ClapPlugin {
             name: b"fihhlab\0".as_ptr() as *const c_char,
             vendor: b"fihhlab\0".as_ptr() as *const c_char,
             url: b"https://fihhlab.local\0".as_ptr() as *const c_char,
-            version: b"0.7.1\0".as_ptr() as *const c_char,
+            version: b"0.7.3\0".as_ptr() as *const c_char,
             get_extension: Some(clap_host_get_ext),
             request_restart: Some(clap_host_noop),
             request_process: Some(clap_host_noop),

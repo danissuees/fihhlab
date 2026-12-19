@@ -2,8 +2,8 @@
 1 24 "fihhlab.manifest"
 
 1 VERSIONINFO
-FILEVERSION     0,7,1,0
-PRODUCTVERSION  0,7,1,0
+FILEVERSION     0,7,3,0
+PRODUCTVERSION  0,7,3,0
 FILEOS          0x40004
 FILETYPE        0x1
 BEGIN
@@ -13,11 +13,11 @@ BEGIN
     BEGIN
       VALUE "CompanyName",      "fihhlab"
       VALUE "FileDescription",  "fihhlab Digital Audio Workstation"
-      VALUE "FileVersion",      "0.7.1.0"
+      VALUE "FileVersion",      "0.7.3.0"
       VALUE "InternalName",     "fihhlab"
       VALUE "OriginalFilename", "fihhlab.exe"
       VALUE "ProductName",      "fihhlab"
-      VALUE "ProductVersion",   "0.7.1.0"
+      VALUE "ProductVersion",   "0.7.3.0"
     END
   END
   BLOCK "VarFileInfo"
